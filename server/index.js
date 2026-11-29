@@ -205,9 +205,9 @@ async function sendNtfyContributionNotification(contribution) {
 
   const server = process.env.NTFY_SERVER || 'https://ntfy.sh';
   const topic = process.env.NTFY_TOPIC;
-  const reviewUrl =
-    process.env.ADMIN_REVIEW_URL ||
-    `${process.env.FRONTEND_URL || 'https://paper-stack-beryl.vercel.app'}/admin/contributions`;
+ const reviewUrl =
+  process.env.ADMIN_REVIEW_URL ||
+  `${FRONTEND_URL}/admin/contributions`;
 
   if (!topic) {
     console.warn('ntfy notification skipped: NTFY_TOPIC missing.');
