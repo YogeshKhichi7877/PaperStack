@@ -303,6 +303,8 @@ app.use(cors({
     'http://localhost:5173',
     'http://localhost:5000',
     'https://paperstack-backend-7oeo.onrender.com',
+    'https://www.paperstack.co.in' ,
+    'https://paperstack.co.in'
   ],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-User-Authorization', 'X-Presence-Admin'],
