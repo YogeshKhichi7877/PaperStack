@@ -10,33 +10,54 @@ from functools import lru_cache
 from pathlib import Path
 
 
+
 @lru_cache(maxsize=1)
 def get_engine():
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
+
+    # Restrict CPU thread usage
+    os.environ['OMP_NUM_THREADS'] = '1'
+    os.environ['OPENBLAS_NUM_THREADS'] = '1'
+    os.environ['MKL_NUM_THREADS'] = '1'
+    os.environ['NUMEXPR_NUM_THREADS'] = '1'
+
     from app.model_assets import verify_ocr_models
+
+    import cv2
+    cv2.setNumThreads(1)
+
     import rapidocr
     from rapidocr import RapidOCR, EngineType
+
     root = Path(rapidocr.__file__).parent / 'models'
     verify_ocr_models(root)
-    # Fail closed if RapidOCR attempts an HTTP model/dictionary download.
-    # All three weights are explicitly pinned; the recognition dictionary must
-    # already be embedded or locally available in the installed package.
+
+    # Prevent runtime model downloads
     import requests
+
     def offline_request(*args, **kwargs):
         raise RuntimeError('METADATA_OCR_NETWORK_DISABLED')
+
     requests.sessions.Session.request = offline_request
+
     params = {
-        'EngineConfig.onnxruntime.intra_op_num_threads': 2,
+        'EngineConfig.onnxruntime.intra_op_num_threads': 1,
         'EngineConfig.onnxruntime.inter_op_num_threads': 1,
+        'EngineConfig.onnxruntime.enable_cpu_mem_arena': False,
         'Global.max_side_len': 1800,
     }
-    for stage, name in [('Det', 'PP-OCRv6_det_small.onnx'),
-                        ('Rec', 'PP-OCRv6_rec_small.onnx'),
-                        ('Cls', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx')]:
+
+    for stage, name in [
+        ('Det', 'PP-OCRv6_det_small.onnx'),
+        ('Rec', 'PP-OCRv6_rec_small.onnx'),
+        ('Cls', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx')
+    ]:
         params[f'{stage}.engine_type'] = EngineType.ONNXRUNTIME
         params[f'{stage}.model_path'] = str(root / name)
+
     return RapidOCR(params=params)
+
 
 
 def read_metadata(path):

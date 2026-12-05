@@ -148,28 +148,71 @@ function detectSemester(source, subject) {
   return { value: null, confidence: 0, reason: 'semester not detected' };
 }
 
+
 function detectBranch(source, subject) {
   const text = String(source || '').toUpperCase();
+
   const hasCse = /\bCSE\b/.test(text);
   const hasEce = /\bECE\b/.test(text);
+
   if (hasCse && hasEce) {
-    return { value: 'CSE & ECE', confidence: 96, reason: 'CSE and ECE found in paper' };
+    return {
+      value: 'CSE & ECE',
+      confidence: 96,
+      reason: 'CSE and ECE found in paper'
+    };
   }
-  const candidates = ['CSE (AI-ML)', 'CYBER SECURITY', 'MATHEMATICS AND COMPUTING', 'AIML', 'MNC', 'CYBER', 'CSE', 'ECE'];
-  const found = candidates.find((branch) => text.includes(branch));
+
+  const candidates = [
+    'CSE (AI-ML)',
+    'CYBER SECURITY',
+    'MATHEMATICS AND COMPUTING',
+    'AIML',
+    'MNC',
+    'CYBER',
+    'CSE',
+    'ECE'
+  ];
+
+  const found = candidates.find(branch =>
+    containsToken(text, branch)
+  );
+
   if (found) {
-    return { value: canonicalBranch(found), confidence: 94, reason: 'branch found in paper' };
+    return {
+      value: canonicalBranch(found),
+      confidence: 94,
+      reason: 'Branch found in paper'
+    };
   }
 
   if (subject?.branches?.length === 1) {
-    return { value: subject.branches[0], confidence: 80, reason: 'branch inferred from subject catalog' };
-  }
-  if (subject?.branches?.length === 2 && subject.branches.includes('CSE') && subject.branches.includes('ECE')) {
-    return { value: 'CSE & ECE', confidence: 70, reason: 'common CSE/ECE subject inferred from catalog' };
+    return {
+      value: subject.branches[0],
+      confidence: 80,
+      reason: 'Branch inferred from subject catalog'
+    };
   }
 
-  return { value: '', confidence: 0, reason: 'branch not detected' };
+  if (
+    subject?.branches?.length === 2 &&
+    subject.branches.includes('CSE') &&
+    subject.branches.includes('ECE')
+  ) {
+    return {
+      value: 'CSE & ECE',
+      confidence: 70,
+      reason: 'Common CSE/ECE subject inferred from catalog'
+    };
+  }
+
+  return {
+    value: '',
+    confidence: 0,
+    reason: 'Branch not detected'
+  };
 }
+
 
 
 function detectYear(source) {
@@ -299,32 +342,137 @@ function enoughText(text) {
   return text.trim().length >= 80 && (text.match(/\p{L}{2,}/gu) || []).length >= 8;
 }
 
-async function extractPdfText(buffer) {
+
+async function extractPdfText(
+  buffer,
+  {
+    browserOcrText = '',
+    deferLocalOcr = false
+  } = {}
+) {
   let parser;
   let nativeText = '';
   let firstPageText = '';
+
+  // Existing native PDF extraction
   try {
     parser = new PDFParse({ data: buffer });
-    const result = await parser.getText({ first: 2, pageJoiner: '', disableNormalization: true });
-    firstPageText = String(result.pages?.[0]?.text || '');
-    nativeText = (result.pages || []).map(page => page.text || '').join(' ').replace(/\s+/g, ' ').trim();
+
+    const result = await parser.getText({
+      first: 2,
+      pageJoiner: '',
+      disableNormalization: true
+    });
+
+    firstPageText = String(
+      result.pages?.[0]?.text || ''
+    );
+
+    nativeText = (result.pages || [])
+      .map(page => page.text || '')
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
   } catch (error) {
-    console.warn('Metadata PDF extraction failed:', error.name);
+    console.warn(
+      'Metadata PDF extraction failed:',
+      error.name
+    );
+
   } finally {
-    if (parser) await parser.destroy().catch(() => {});
+    if (parser) {
+      await parser.destroy().catch(() => {});
+    }
   }
-  if (enoughText(firstPageText)) return { text: nativeText, method: 'native' };
+
+  // Prefer native PDF text whenever available.
+  if (enoughText(firstPageText)) {
+    return {
+      text: nativeText,
+      method: 'native',
+      browserOcrRequired: false
+    };
+  }
+
+  // Browser OCR is untrusted, advisory text.
+  // It must never authorize or publish a contribution.
+  const suppliedText =
+    typeof browserOcrText === 'string'
+      ? browserOcrText
+          .slice(0, 24000)
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
+
+  if (enoughText(suppliedText)) {
+    return {
+      text: `${suppliedText} ${nativeText}`.trim(),
+      method: 'browser_ocr',
+      browserOcrRequired: false,
+      warning:
+        'Metadata was suggested using on-device OCR. Verify all fields against the original paper.'
+    };
+  }
+
+  // Modern browser clients request OCR only when needed.
+  // Do not start Python in this case.
+  if (deferLocalOcr) {
+    return {
+      text: nativeText,
+      method: nativeText ? 'native' : 'none',
+      browserOcrRequired: true,
+      warning: 'This paper requires image-based OCR.'
+    };
+  }
+
+  // Preserve the existing Python OCR fallback
+  // for local development and older clients.
   try {
     const result = await extractMetadataOcr(buffer);
-    const ocrText = result.text.replace(/\s+/g, ' ').trim();
-    if (ocrText) return { text: `${ocrText} ${nativeText}`.trim(), method: 'local_ocr', pagesRead: result.pagesRead };
-    return { text: nativeText, method: nativeText ? 'native' : 'none', warning: 'Local OCR did not find readable text. Check the photograph and enter missing details manually.' };
+
+    const ocrText = result.text
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (ocrText) {
+      return {
+        text: `${ocrText} ${nativeText}`.trim(),
+        method: 'local_ocr',
+        pagesRead: result.pagesRead,
+        browserOcrRequired: false
+      };
+    }
+
+    return {
+      text: nativeText,
+      method: nativeText ? 'native' : 'none',
+      browserOcrRequired: false,
+      warning:
+        'Local OCR did not find readable text. Enter missing details manually.'
+    };
+
   } catch (error) {
-    const code = typeof error.code === 'string' && /^METADATA_OCR_[A-Z_]+$/.test(error.code) ? error.code : 'METADATA_OCR_FAILED';
+
+    const code =
+      typeof error.code === 'string' &&
+      /^METADATA_OCR_[A-Z_]+$/.test(error.code)
+        ? error.code
+        : 'METADATA_OCR_FAILED';
+
     console.warn('Metadata OCR unavailable:', code);
-    return { text: nativeText, method: nativeText ? 'native' : 'none', warning: `Local OCR could not complete (${code}). Enter missing details manually or retry detection.` };
+
+    return {
+      text: nativeText,
+      method: nativeText ? 'native' : 'none',
+      browserOcrRequired: false,
+      warning:
+        `Local OCR could not complete (${code}). Enter missing details manually or retry detection.`
+    };
   }
 }
+
 
 function buildTitle(metadata, originalFileName) {
   if (metadata.subjectName && metadata.examType && metadata.year) {
@@ -368,8 +516,11 @@ function buildWarnings(metadata, fieldConfidence, textAvailable) {
   return Array.from(new Set(warnings));
 }
 
-async function buildRuleAnalysis(file) {
-  const extraction = await extractPdfText(file.buffer);
+async function buildRuleAnalysis(file, options = {}) {
+  const extraction = await extractPdfText(
+    file.buffer,
+    options
+  );
   const text = extraction.text;
   const source = `${file.originalname || ''} ${text}`;
   const subjectMatch = detectSubject(file.originalname, text);
@@ -416,7 +567,11 @@ async function buildRuleAnalysis(file) {
     },
     extraction: {
       textAvailable: Boolean(text),
-      method: extraction.method,
+  method: extraction.method,
+  browserOcrRequired:
+    Boolean(extraction.browserOcrRequired),
+  clientTextUnverified:
+    extraction.method === 'browser_ocr',
       pagesRead: extraction.pagesRead || null,
       textPreview: text.slice(0, 700),
       fileHash: hashBuffer(file.buffer),
@@ -425,7 +580,12 @@ async function buildRuleAnalysis(file) {
       originalFileName: file.originalname,
     },
     warnings,
-    status: REQUIRED_FIELDS.every((field) => metadata[field]) && overall >= 80 ? 'ready' : 'review',
+    status:  extraction.method !== 'browser_ocr' &&
+  !extraction.browserOcrRequired &&
+  REQUIRED_FIELDS.every((field) => metadata[field]) &&
+  overall >= 80
+    ? 'ready'
+    : 'review',
   };
 }
 
@@ -484,8 +644,18 @@ function mergeAiAnalysis(ruleAnalysis, aiResult) {
   };
 }
 
-async function analyzeContributionFile(file, { allowExternalAi = false } = {}) {
-  const ruleAnalysis = await buildRuleAnalysis(file);
+async function analyzeContributionFile(
+  file,
+  {
+    allowExternalAi = false,
+    browserOcrText = '',
+    deferLocalOcr = false
+  } = {}
+) {
+  const ruleAnalysis = await buildRuleAnalysis(file, {
+    browserOcrText,
+    deferLocalOcr
+  });
   const aiStatus = getFreeAiStatus();
   const needsAi = shouldUseAi(ruleAnalysis);
 

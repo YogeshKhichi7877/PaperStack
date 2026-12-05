@@ -10,11 +10,20 @@ test('missing permissions default to denied and save only explicit grants', asyn
   axios.put.mockResolvedValue({ data: { paper: { documentPermissions: { allowExtraction: true } } } });
   render(<DocumentPermissions paperId="paper" permissions={null} onSaved={onSaved} />); open();
   screen.getAllByRole('checkbox').forEach(box => expect(box).not.toBeChecked());
-  fireEvent.click(screen.getByLabelText('Extract questions from this paper'));
+fireEvent.click(screen.getByLabelText('Allow extraction (existing authorization)'));
   fireEvent.change(screen.getByLabelText('Permission source or reference'), { target: { value: 'Written permission reference 123' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }));
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
-  expect(axios.put.mock.calls[0][1]).toEqual({ allowStorage: false, allowExtraction: true, allowOriginalDisplay: false, allowQuestionPublication: false, allowDerivedPractice: false, permissionSource: 'Written permission reference 123', permissionExpiresAt: null });
+  expect(axios.put.mock.calls[0][1]).toEqual({
+  allowStorage: false,
+  allowExtraction: true,
+  allowExternalAi: false,
+  allowOriginalDisplay: false,
+  allowQuestionPublication: false,
+  allowDerivedPractice: false,
+  permissionSource: 'Written permission reference 123',
+  permissionExpiresAt: null
+});
 });
 test('invalid expiry cannot be saved and a failed request retains the draft', async () => {
   axios.put.mockRejectedValue(new Error('offline'));

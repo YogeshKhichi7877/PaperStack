@@ -146,3 +146,12 @@ test('smart metadata keeps its rule result during an AI outage', async () => {
     global.fetch = saved.fetch;
   }
 });
+
+test('does not detect ECE inside unrelated words', () => {
+  const result = detectBranch(
+    'Assume suitable data wherever necessary.',
+    { branches: ['CSE'] }
+  );
+
+  assert.equal(result.value, 'CSE');
+});

@@ -17,6 +17,7 @@
   ],
   "author": "Yogesh Khinchi",
   "dependencies": {
+    "@paddleocr/paddleocr-js": "0.4.2",
     "@react-oauth/google": "^0.13.5",
     "@techstark/opencv-js": "4.11.0-release.1",
     "@testing-library/dom": "^10.4.1",
@@ -41,9 +42,9 @@
     "web-vitals": "^2.1.4"
   },
   "scripts": {
-    "start": "react-scripts start",
-    "build": "react-scripts build",
-    "test": "react-scripts test",
+    "start": "craco  start",
+    "build": "craco  build",
+    "test": "craco test",
     "eject": "react-scripts eject"
   },
   "eslintConfig": {
@@ -63,5 +64,8 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
+  },
+  "devDependencies": {
+    "@craco/craco": "7.0.0"
   }
 }

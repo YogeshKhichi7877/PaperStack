@@ -17,7 +17,10 @@ function startWorker(python) {
   const child = spawn(python, ['-m', 'app.metadata_ocr', '--worker'], {
     cwd: path.resolve(__dirname, '../../document-engine'),
     shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-    env: Object.fromEntries([...Object.entries(process.env).filter(([key]) => /^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|SYSTEMDRIVE|COMSPEC|PATHEXT|LANG|LC_ALL)$/i.test(key)), ['PYTHONUTF8', '1'], ['PYTHONUNBUFFERED', '1'], ['PYTHONDONTWRITEBYTECODE', '1'], ['HF_HUB_OFFLINE', '1'], ['TRANSFORMERS_OFFLINE', '1'], ['OMP_NUM_THREADS', '2']]),
+    env: Object.fromEntries([...Object.entries(process.env).filter(([key]) => /^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|SYSTEMDRIVE|COMSPEC|PATHEXT|LANG|LC_ALL)$/i.test(key)), ['PYTHONUTF8', '1'], ['PYTHONUNBUFFERED', '1'], ['PYTHONDONTWRITEBYTECODE', '1'], ['HF_HUB_OFFLINE', '1'], ['TRANSFORMERS_OFFLINE', '1'], ['OMP_NUM_THREADS', '1'],
+['OPENBLAS_NUM_THREADS', '1'],
+['MKL_NUM_THREADS', '1'],
+['NUMEXPR_NUM_THREADS', '1']]),
   });
   const state = { child, python, pending: null, stopping: false };
   worker = state;
