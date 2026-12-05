@@ -7,10 +7,6 @@ const { isTransientError } = require('./paperProcessingErrors');
 const Paper = require('../models/Paper');
 const Question = require('../models/Question');
 const {
-  buildQuestionDocuments,
-  normalizeQuestionText,
-} = require('./questionService');
-const {
   extractQuestionsFromText,
 } = require('./questionExtractionRules');
 const {
@@ -20,8 +16,6 @@ const {
 
 const EXTRACTION_VERSION = 'paper-processing-v4';
 const { preservesSource } = require('./questionCoverageService');
-const AUTO_SOURCES = ['rule', 'ai'];
-const PROTECTED_STATUSES = ['reviewed', 'verified'];
 
 function extractionThreshold() {
   const value = Number(process.env.QUESTION_AI_MIN_CONFIDENCE || 90);
@@ -134,171 +128,6 @@ function extractionFailureReason({ localResult, aiResult, allowAi }) {
     : 'No questions were identified from the PDF text or AI extraction. Check that this file is an exam paper.';
 }
 
-async function persistQuestions({
-  paper,
-  selected,
-}) {
-  const documents = buildQuestionDocuments({
-    paper,
-    questions: selected.questions.map((q) => ({ ...q, needsReview: Boolean(q.needsReview || selected.incomplete || q.confidence < extractionThreshold() || q.marks == null || q.hasVisualContext) })),
-    source: selected.source,
-    version: EXTRACTION_VERSION,
-  });
-  const { bestDuplicateCandidate } = require('./duplicateDetectionService');
-  const subjectFilter = documents[0]?.subjectCode ? { subjectCode: documents[0].subjectCode } : { subjectKey: documents[0]?.subjectKey };
-  const candidateQuestions = documents.length
-    ? await Question.find({
-        paperId: { $ne: paper._id },
-        ...subjectFilter,
-        status: { $ne: 'rejected' },
-      }).select('_id questionText textHash repeatClusterId').sort({ year: -1 }).limit(180).lean()
-    : [];
-  if (documents.length) {
-    const exactMatches = await Question.find({ ...subjectFilter, paperId: { $ne: paper._id }, status: { $ne: 'rejected' },
-      textHash: { $in: documents.map((q) => q.textHash) } }).select('_id questionText textHash repeatClusterId').limit(1000).lean();
-    const ids = new Set(candidateQuestions.map((q) => String(q._id)));
-    candidateQuestions.push(...exactMatches.filter((q) => !ids.has(String(q._id))));
-  }
-  documents.forEach((document) => {
-    const exact = candidateQuestions.find((candidate) => candidate.textHash && candidate.textHash === document.textHash);
-    const match = exact
-      ? { candidate: exact, classification: 'exact', confidence: 1, reason: 'matching question hash' }
-      : bestDuplicateCandidate(document, candidateQuestions);
-    if (match?.classification === 'exact' && normalizeQuestionText(document.questionText) !== normalizeQuestionText(match.candidate.questionText)) {
-      match.classification = 'probable';
-      match.reason = 'Normalized similarity requires review of mathematical notation.';
-    }
-    if (match && ['exact', 'probable'].includes(match.classification)) document.repeatClusterId = match.candidate.repeatClusterId || match.candidate._id;
-    if (match?.classification === 'probable') document.needsReview = true;
-    if (match) {
-      document.duplicateReview = {
-        classification: match.classification,
-        matchedQuestionId: match.candidate._id,
-        confidence: match.confidence,
-        reason: match.reason,
-      };
-    }
-  });
-
-  const protectedQuestions = await Question.find({
-    paperId: paper._id,
-    $or: [
-      { status: { $in: [...PROTECTED_STATUSES, 'rejected'] } },
-      { 'extraction.source': { $in: ['manual', 'imported'] } },
-    ],
-  })
-    .select('questionKey textHash')
-    .lean();
-
-  const protectedKeys = new Set(
-    protectedQuestions.map((item) => String(item.questionKey))
-  );
-  const protectedHashes = new Set(protectedQuestions.map((q) => q.textHash).filter(Boolean));
-
-  let writeDocuments = documents.filter(
-    (document) => !protectedKeys.has(String(document.questionKey)) && !protectedHashes.has(document.textHash)
-  );
-  let retainedQuestions = 0;
-  if (selected.incomplete && writeDocuments.length) {
-    const previous = await Question.find({ paperId: paper._id,
-      questionKey: { $in: writeDocuments.map(q => q.questionKey) },
-      status: 'extracted', 'extraction.source': { $in: AUTO_SOURCES } })
-      .select('questionKey questionText').lean();
-    writeDocuments = writeDocuments.filter(document => {
-      const old = previous.find(q => q.questionKey === document.questionKey);
-      if (!old?.questionText || old.questionText.length <= document.questionText.length * 1.2 || preservesSource(old.questionText, document.questionText)) return true;
-      retainedQuestions++;
-      return false;
-    });
-    if (retainedQuestions) (selected.warnings ||= []).push('A partial re-extraction was shorter than saved questions; the saved text was retained.');
-  }
-
-  if (writeDocuments.length) {
-    const existingIds = await Question.find({ paperId: paper._id, questionKey: { $in: writeDocuments.map((document) => document.questionKey) } }).distinct('_id');
-    const writtenKeys = new Set(writeDocuments.map((document) => document.questionKey));
-    const candidateChildKeys = [...new Set(selected.questions
-      .filter((question) => writtenKeys.has(question.questionKey))
-      .flatMap((question) => question.mergedPartKeys || []))];
-    const oldChildFilter = { paperId: paper._id, questionKey: { $in: candidateChildKeys },
-      status: 'extracted', 'extraction.source': { $in: AUTO_SOURCES } };
-    const oldChildren = candidateChildKeys.length ? await Question.find(oldChildFilter).select('_id questionKey questionText').lean() : [];
-    const coveredChildren = oldChildren.filter(child => selected.questions.some(parent => writtenKeys.has(parent.questionKey) &&
-      parent.mergedPartKeys?.includes(child.questionKey) && preservesSource(child.questionText, parent.questionText)));
-    const mergedChildKeys = coveredChildren.map(child => child.questionKey);
-    oldChildFilter.questionKey.$in = mergedChildKeys;
-    const oldChildIds = coveredChildren.map(child => child._id);
-    if (coveredChildren.length < oldChildren.length) {
-      selected.incomplete = true;
-      selected.sourceIncomplete = true;
-      for (const document of writeDocuments) document.needsReview = true;
-      (selected.warnings ||= []).push('Some older subparts contain additional text and were kept for review.');
-    }
-    if (existingIds.length || oldChildIds.length) {
-      const { invalidateQuestionAnswers } = require('./semanticAiAnswerService');
-      await invalidateQuestionAnswers([...existingIds, ...oldChildIds]);
-    }
-    await Question.bulkWrite(
-      writeDocuments.map((document) => ({
-        updateOne: {
-          filter: {
-            paperId: paper._id,
-            questionKey: document.questionKey,
-          },
-          update: [{ $replaceWith: { $cond: [
-            { $or: [ { $in: ['$status', [...PROTECTED_STATUSES, 'rejected']] },
-              { $in: ['$extraction.source', ['manual', 'imported']] } ] },
-            '$$ROOT', { $mergeObjects: ['$$ROOT', { $literal: document }, { createdAt: { $ifNull: ['$createdAt', '$$NOW'] } }] }
-          ] } }],
-          upsert: true,
-        },
-      })),
-      { ordered: false, updatePipeline: true }
-    );
-    // Retire only old machine-extracted child records represented by the new
-    // parent. Reviewed, verified, manual and imported records stay untouched.
-    if (mergedChildKeys.length) await Question.deleteMany(oldChildFilter);
-
-    const activeKeys = documents.map((document) => document.questionKey);
-
-    if (!selected.incomplete && selected.confidence >= extractionThreshold() && !documents.some((q) => q.needsReview)) await Question.deleteMany({
-      paperId: paper._id,
-      status: 'extracted',
-      'extraction.source': { $in: AUTO_SOURCES },
-      questionKey: { $nin: activeKeys },
-    });
-  }
-
-  const totalQuestionCount = await Question.countDocuments({
-    paperId: paper._id,
-    status: { $ne: 'rejected' },
-  });
-
-  const reviewCount = await Question.countDocuments({ paperId: paper._id, status: { $ne: 'rejected' }, needsReview: true });
-  const threshold = extractionThreshold();
-  const extractionStatus = selected.questions.length === 0
-    ? 'failed'
-    : selected.confidence >= threshold && reviewCount === 0 && !selected.incomplete
-      ? 'complete'
-      : 'partial';
-
-  await Paper.findByIdAndUpdate(paper._id, {
-    $set: {
-      questionCount: totalQuestionCount,
-      questionExtractionVersion: EXTRACTION_VERSION,
-      questionsUpdatedAt: new Date(),
-    },
-  });
-
-  return {
-    totalQuestionCount,
-    extractionStatus,
-    protectedQuestionsSkipped: documents.length - writeDocuments.length - retainedQuestions,
-    retainedQuestions,
-    writtenQuestions: writeDocuments.length,
-    reviewCount,
-  };
-}
-
 async function extractPaperQuestions({
   paperId,
   force = false,
@@ -347,8 +176,10 @@ async function extractPaperQuestions({
       $inc: { 'processing.attempts': 1 } }, { new: true }).lean();
   if (!claimed) return { skipped: true, extractionStatus: 'processing', reason: 'Paper is already processing.' };
   let stage = 'extracting_text';
+  let extractionRun = null;
   const setStage = async (value, extra = {}) => {
     stage = value;
+    if (extractionRun) await require('../models/ExtractionRun').updateOne({ _id: extractionRun._id }, { $set: { stage: value } });
     await Paper.updateOne({ _id: paper._id, 'processing.leaseToken': leaseToken },
       { $set: { 'processing.stage': value, ...extra } });
   };
@@ -358,6 +189,7 @@ async function extractPaperQuestions({
   }, 30000);
   heartbeat.unref();
   try {
+    extractionRun = await require('../models/ExtractionRun').create({ paperId: paper._id, pipelineVersion: EXTRACTION_VERSION });
     const buffer = await downloadPaperBuffer(paper);
     const parsed = await parsePdfBuffer(buffer);
     const parsedPdf = await completeScannedPages({ buffer, parsedPdf: parsed, paperId: String(paper._id), allowAi, onStage: setStage });
@@ -426,12 +258,11 @@ async function extractPaperQuestions({
     }
 
     await setStage('saving');
-    const persistence = await persistQuestions({
-      paper,
-      selected,
-    });
+    // V1 never publishes extraction output, including the compatibility parser.
+    const persistence = await require('./questionCandidateService').stageExtraction(paper, selected, extractionRun._id);
 
     const result = {
+      extractionRunId: extractionRun?._id || null,
       skipped: false,
       paper: {
         _id: paper._id,
@@ -486,6 +317,10 @@ async function extractPaperQuestions({
         : aiResult.incomplete || (aiResult.attempted && !aiResult.questions.length) ? { stage: 'extracting_questions', code: 'AI_PARSE_FAILED',
           message: 'AI structure extraction was incomplete; local questions were retained.', retryable: Boolean(aiResult.retryable) } : null;
     if (processingFailure) result.error = processingFailure;
+    if (extractionRun) await require('../models/ExtractionRun').updateOne({ _id: extractionRun._id }, { $set: {
+      status: selected.questions.length ? 'needs_review' : 'failed', completedAt: new Date(),
+      durationMs: Date.now() - started, candidateCount: selected.questions.length, warnings: result.warnings,
+    } });
     await setStage(finalStage, { questionExtractionStatus: persistence.extractionStatus, 'processing.result': result, 'processing.reviewCount': persistence.reviewCount,
       ...(paper.importBatchId ? { reviewStatus: persistence.extractionStatus === 'complete' ? 'approved' : persistence.extractionStatus === 'failed' ? 'failed' : 'needs_review' } : {}),
       'processing.finishedAt': new Date(), 'processing.durationMs': Date.now() - started,
@@ -500,6 +335,9 @@ async function extractPaperQuestions({
       aiFallback: selected.aiAttempted, durationMs: Date.now() - started, reviewCount: persistence.reviewCount, stage: finalStage });
     return { ...result, processingStatus: finalStage };
   } catch (error) {
+    if (extractionRun) await require('../models/ExtractionRun').updateOne({ _id: extractionRun._id }, { $set: {
+      status: 'failed', completedAt: new Date(), errorCode: 'PROCESSING_FAILED', durationMs: Date.now() - started,
+    } }).catch(() => {});
     const retryable = isTransientError(error);
     const code = error.code && !/^E[A-Z]+$/.test(error.code) ? error.code : stage === 'extracting_text' ? 'PDF_DOWNLOAD_FAILED' : 'PROCESSING_FAILED';
     const safeError = { stage, code, message: 'Paper processing failed.', retryable };
@@ -648,7 +486,6 @@ async function syncPaperQuestionReview(paperId) {
 }
 
 module.exports = {
-  AUTO_SOURCES,
   EXTRACTION_VERSION,
   chooseExtraction,
   extractionFailureReason,
@@ -658,6 +495,5 @@ module.exports = {
   extractionThreshold,
   listExtractionPapers,
   parsePdfBuffer,
-  persistQuestions,
   syncPaperQuestionReview,
 };

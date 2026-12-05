@@ -1,0 +1,21 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Candidate = require('../models/QuestionCandidate');
+const Paper = require('../models/Paper');
+const { updateReviewProgress } = require('./candidateReviewProgress');
+test('last draft decision completes review transactionally without deleting source warnings', async t => {
+  const session = {}; let pending = 2;
+  t.mock.method(Candidate, 'countDocuments', () => ({ session: async value => { assert.equal(value, session); return pending; } }));
+  const write = t.mock.method(Paper, 'updateOne', async () => ({}));
+  await updateReviewProgress('paper', session);
+  assert.equal(write.mock.calls[0].arguments[1].$set['processing.reviewCount'], 2);
+  assert.equal(write.mock.calls[0].arguments[1].$set.questionExtractionStatus, undefined);
+  pending = 0;
+  await updateReviewProgress('paper', session);
+  const [filter, update, options] = write.mock.calls[1].arguments;
+  assert.equal(filter.questionExtractionStatus, 'partial');
+  assert.equal(update.$set.questionExtractionStatus, 'complete');
+  assert.equal(update.$set['processing.result.reviewComplete'], true);
+  assert.equal(update.$set['processing.result.sourceIncomplete'], undefined);
+  assert.equal(options.session, session);
+});

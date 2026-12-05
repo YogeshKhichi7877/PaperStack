@@ -36,6 +36,7 @@ function dispatch(paper) {
 }
 
 async function queuePaperProcessing(paperId, { force = false, allowAi = true } = {}) {
+  if (require('./documentQueueService').enabled()) return require('./documentQueueService').enqueueDocument(paperId, { force, allowAi });
   const existing = getActiveJobByKey(`question-extraction:${paperId}`);
   if (existing) return existing;
   const paper = await Paper.findById(paperId).lean();
@@ -62,15 +63,15 @@ function persistedJob(paper) {
     createdAt: paper.processing?.startedAt || paper.createdAt,
     updatedAt: paper.processing?.finishedAt || paper.questionsUpdatedAt || paper.createdAt,
     result: ['complete', 'partial', 'failed'].includes(status) ? paper.processing?.result || null : null,
-    error: status === 'failed' ? 'Paper processing failed.' : '',
+    error: status === 'failed' ? (paper.processing?.stage === 'cancelled' ? 'Cancelled by an admin. The source PDF is retained.' : paper.processing?.error?.message || 'Paper processing failed.') : '',
     processing: { stage: paper.processing?.stage, attempts: paper.processing?.attempts,
       pages: paper.processing?.pages, reviewCount: paper.processing?.reviewCount, error: paper.processing?.error },
   };
 }
 async function getProcessingJob(jobId) {
-  // MongoDB is authoritative across retries/restarts. Batch jobs remain in the existing queue.
+  // MongoDB is authoritative for document jobs/batches; legacy batches use the local queue.
   const paper = await Paper.findOne({ 'processing.jobId': String(jobId) }).lean();
-  return paper ? persistedJob(paper) : getJob(jobId);
+  return paper ? persistedJob(paper) : await require('./documentBatchService').getDocumentBatch(jobId) || getJob(jobId);
 }
 
 async function processQueuedPaper(paperId, options = {}) {
@@ -92,6 +93,11 @@ async function processQueuedPaper(paperId, options = {}) {
 
 let recovering = false, recoveryTimer;
 async function recoverPaperProcessing() {
+  if (require('./documentQueueService').enabled()) {
+    try { await require('./documentQueueService').recoverDocuments(); }
+    catch { console.error('Document processing recovery failed; the next recovery pass will retry.'); }
+    return;
+  }
   if (recovering || Paper.db.readyState !== 1) return;
   recovering = true;
   try {
@@ -123,7 +129,19 @@ function startPaperProcessingRecovery() {
 // Storage must not be deleted if dispatch fails after a successful database save.
 async function startSavedPaperProcessing(paper) {
   try { return await queuePaperProcessing(paper._id); }
-  catch { console.error('Paper is stored; processing remains queued for recovery.', { paperId: String(paper._id) }); return persistedJob(paper); }
+  catch (error) {
+    if ([400, 403, 409].includes(error.statusCode)) {
+      const processingError = { code: error.code || 'DOCUMENT_ACTION_REQUIRED', stage: 'queued',
+        message: error.statusCode === 403 ? 'Record storage and extraction permissions in the admin review panel, then retry extraction.' : error.message,
+        retryable: false };
+      const updated = await Paper.findOneAndUpdate({ _id: paper._id, questionExtractionStatus: 'queued',
+        'processing.jobId': paper.processing?.jobId }, { $set: { questionExtractionStatus: 'failed',
+        'processing.stage': 'failed', 'processing.error': processingError } }, { new: true }).lean();
+      return persistedJob(updated || paper);
+    }
+    console.error('Paper is stored; processing remains queued for recovery.', { paperId: String(paper._id), code: error.code || 'QUEUE_UNAVAILABLE' });
+    return persistedJob(paper);
+  }
 }
 module.exports = { initialProcessingFields, queuePaperProcessing, getProcessingJob,
   recoverPaperProcessing, startPaperProcessingRecovery, startSavedPaperProcessing, persistedJob, processQueuedPaper };

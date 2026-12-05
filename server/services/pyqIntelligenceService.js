@@ -149,6 +149,7 @@ function questionPublicView(question = {}) {
     paperId: populatedPaper?._id || question.paperId,
     questionLabel: question.questionLabel || question.questionNumber || '',
     questionText: question.questionText || '',
+    figure: require('./publishedFigureService').publicFigure(question),
     marks: question.marks ?? null,
     year: question.year ?? null,
     examType: question.examType || '',

@@ -28,20 +28,32 @@ module.exports = function createQuestionExtractionRouter({ authenticateAdmin }) 
   const { questionExtractionLimiter, config } = createRateLimiters(process.env);
 
   router.use(authenticateAdmin);
+  router.post('/backlog/restore/:paperId', async (req,res,next) => { try { res.json(await require('../services/extractionWorkspaceService').restoreArchived(req.params.paperId, String(req.admin?._id || req.admin?.username || 'admin'))); } catch(e) { next(e); } });
+  router.get('/workspace', async (req, res, next) => { try { res.json({ papers: await require('../services/extractionWorkspaceService').dashboard() }); } catch (e) { next(e); } });
+  router.get('/backlog/dry-run', async (req, res, next) => { try { res.json({ papers: await require('../services/extractionWorkspaceService').inventory() }); } catch (e) { next(e); } });
+  router.post('/backlog/archive', async (req, res, next) => {
+    try {
+      if (req.body.confirm !== 'ARCHIVE_REVIEW_BACKLOG' || !Array.isArray(req.body.expectedDrafts) || req.body.expectedDrafts.length > 50000) return res.status(400).json({ error: 'Explicit archive confirmation required.' });
+      res.json(await require('../services/extractionWorkspaceService').archiveBacklog(req.body.paperIds, String(req.admin?._id || req.admin?.username || 'admin'), req.body.expectedDrafts));
+    } catch (e) { next(e); }
+  });
 
-  router.get('/status', (req, res) => {
+
+  router.get('/status', async (req, res) => {
+    const docling = require('../services/documentQueueService').enabled();
     res.json({
-      version: EXTRACTION_VERSION,
+      version: docling ? require('../services/documentProcessingService').VERSION : EXTRACTION_VERSION,
       localRules: true,
       minimumConfidence: extractionThreshold(),
-      ai: getQuestionAiStatus(),
+      ai: docling ? require('../services/questionCleanupService').cleanupStatus() : getQuestionAiStatus(),
       batchLimit: 10,
       backgroundJobs: true,
-      queueBackend: 'process',
+      worker: docling ? await require('../services/documentQueueService').workerStatus() : { ready: true, state: 'in_process', message: 'Compatibility parser runs in the API process.' },
+      queueBackend: require('../services/documentQueueService').enabled() ? 'bullmq' : 'process',
       recoveryBackend: 'mongodb-paper',
       selectiveOcr: true,
-      stages: ['queued', 'extracting_text', 'ocr', 'extracting_metadata', 'extracting_questions', 'classifying', 'saving', 'needs_review', 'completed', 'failed'],
-      queueConcurrency: config.extractionConcurrency,
+      stages: docling ? ['queued', 'extracting_text', 'extracting_metadata', 'extracting_questions', 'cleaning_questions', 'saving', 'needs_review', 'completed', 'failed'] : ['queued', 'extracting_text', 'ocr', 'extracting_metadata', 'extracting_questions', 'classifying', 'saving', 'needs_review', 'completed', 'failed'],
+      queueConcurrency: docling ? 1 : config.extractionConcurrency,
     });
   });
 
@@ -112,13 +124,19 @@ module.exports = function createQuestionExtractionRouter({ authenticateAdmin }) 
       }
       return res.status(statusCode).json({
         success: false,
-        error: statusCode < 500 ? error.message : 'Paper processing failed.',
+        error: statusCode < 500 || error.code === 'DOCUMENT_QUEUE_UNAVAILABLE' ? error.message : 'Paper processing failed.',
       });
     }
   });
 
   router.post('/batch', questionExtractionLimiter, async (req, res) => {
     try {
+      if (require('../services/documentQueueService').enabled()) {
+        const job = await require('../services/documentBatchService').createDocumentBatch({ limit: req.body?.limit || 5,
+          allowAi: Boolean(req.body?.allowAi), force: Boolean(req.body?.force), afterId: String(req.body?.afterId || ''),
+          actor: String(req.admin?._id || req.admin?.username || 'admin') });
+        return res.status(202).json({ success: true, queued: true, deduplicated: Boolean(job.deduplicated), job });
+      }
       const job = enqueueJob(
         'question-extraction-batch',
         () => extractQuestionBatch({

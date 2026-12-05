@@ -2,6 +2,17 @@ const mongoose = require('mongoose');
 const paperResourceSyncPlugin = require('../plugins/paperResourceSync');
 
 const paperSchema = new mongoose.Schema({
+  documentAuthorization: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    questionOrderRevision: { type: Number, default: 0 },
+    questionOrderAudit: { type: [{ actor: String, at: Date, before: [String], after: [String] }], select: false, default: undefined },
+    documentPermissionAudit: { type: [{ actor: String, at: Date, grants: mongoose.Schema.Types.Mixed }], select: false, default: undefined },
+    documentPermissions: { type: new mongoose.Schema({
+      allowInternalExtraction: { type: Boolean, default: undefined }, allowExternalAi: { type: Boolean, default: undefined },
+      allowStorage: { type: Boolean, default: false }, allowExtraction: { type: Boolean, default: false },
+      allowOriginalDisplay: { type: Boolean, default: false }, allowQuestionPublication: { type: Boolean, default: false },
+      allowDerivedPractice: { type: Boolean, default: false }, permissionSource: String,
+      permissionGrantedAt: Date, permissionExpiresAt: Date, recordedBy: String,
+    }, { _id: false }), select: false, default: undefined },
     title: { type: String, required: true },
     
     subject: { type: String, index: true }, 
@@ -46,6 +57,7 @@ const paperSchema = new mongoose.Schema({
     processing: {
       stage: { type: String, default: 'uploaded' },
       jobId: { type: String, index: true },
+      documentBatchId: String,
       attempts: { type: Number, default: 0 },
       force: { type: Boolean, default: false },
       allowAi: { type: Boolean, default: true },
@@ -54,6 +66,7 @@ const paperSchema = new mongoose.Schema({
       retryAt: Date,
       startedAt: Date,
       finishedAt: Date,
+      cancelledBy: String,
       durationMs: Number,
       pages: Number,
       ocrPages: [Number],
@@ -81,6 +94,7 @@ paperSchema.index({ branch: 1, semester: 1, normalizedSubject: 1, year: 1, examT
 paperSchema.index({ semester: 1, year: -1, createdAt: -1 });
 paperSchema.index({ subjectCode: 1, examType: 1, year: -1 });
 paperSchema.index({ questionExtractionStatus: 1, 'processing.retryAt': 1, 'processing.leaseUntil': 1 });
+paperSchema.index({ 'documentPermissions.allowQuestionPublication': 1, 'documentPermissions.allowDerivedPractice': 1, 'documentPermissions.permissionExpiresAt': 1 });
 
 paperSchema.pre('save', function setUpdatedAt() {
     this.updatedAt = new Date();

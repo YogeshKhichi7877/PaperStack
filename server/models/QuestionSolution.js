@@ -75,6 +75,7 @@ questionSolutionSchema.index({
   createdAt: 1,
 });
 
+questionSolutionSchema.plugin(require('../plugins/documentPermissionReads'), { linked: true });
 questionSolutionSchema.statics.SOLUTION_STATUSES = SOLUTION_STATUSES;
 
 module.exports = mongoose.model(

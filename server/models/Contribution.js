@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const contributionSchema = new mongoose.Schema({
+  documentAuthorization: { type: mongoose.Schema.Types.Mixed, default: undefined },
   contributorUserId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',

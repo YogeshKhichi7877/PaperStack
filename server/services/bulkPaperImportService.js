@@ -71,8 +71,9 @@ async function importPapers({ papers, solutions = [], uploader = null }, depende
           fileHash: hash, fileSize: file.buffer.length, mimeType: 'application/pdf', uploadMode: 'bulk', uploadedBy: 'admin',
           importBatchId: batch._id, reviewStatus: 'processing', ...attributionForUser(uploader), ...initialProcessingFields() }).save();
         // Recovery can find saved papers even if the request/server ends here.
-        await dispatch(saved);
-        result = { fileName: file.originalname, fileHash: hash, paperId: saved._id, status: 'queued' };
+        const dispatched = await dispatch(saved);
+        result = { fileName: file.originalname, fileHash: hash, paperId: saved._id, status: dispatched?.status === 'failed' ? 'failed' : 'queued',
+          ...(dispatched?.status === 'failed' ? { code: dispatched.processing?.error?.code || 'DOCUMENT_ACTION_REQUIRED', message: dispatched.error } : {}) };
       }
     } catch (error) {
       if (stored && !saved) await destroy(stored.public_id).catch(() => {});
@@ -126,11 +127,12 @@ function summarizeBatch(batch, papers) {
   const counts = { completed: 0, processing: 0, waiting: 0, needsReview: 0, failed: 0, skipped: 0, questions: 0 };
   const results = entries.map((result) => {
     const paper = byId.get(String(result.paperId));
-    const state = result.status !== 'queued' ? result.status : paper?.questionExtractionStatus || 'queued';
+    const hasStoredPaper = paper && result.status !== 'skipped';
+    const state = hasStoredPaper ? paper.questionExtractionStatus || 'queued' : result.status;
     const key = state === 'complete' ? 'completed' : state === 'partial' ? 'needsReview' : state === 'queued' ? 'waiting' : state;
     if (key in counts) counts[key] += 1;
-    if (result.status === 'queued') counts.questions += paper?.questionCount || 0;
-    return { ...result, status: key, ...(paper && result.status === 'queued' ? { paper } : {}) };
+    if (hasStoredPaper) counts.questions += paper.questionCount || 0;
+    return { ...result, status: key, ...(hasStoredPaper ? { paper } : {}) };
   });
   const interrupted = !batch.ingestionComplete && Date.now() - new Date(batch.updatedAt || batch.createdAt || Date.now()).getTime() > 20 * 60 * 1000;
   return { batchId: String(batch._id), totalFiles: batch.totalFiles, createdAt: batch.createdAt, ...counts,

@@ -254,6 +254,7 @@ function publicQuestion(question = {}) {
     sequence: question.sequence,
     section: question.section || '',
     questionText: question.questionText,
+    figure: require('./publishedFigureService').publicFigure(question),
     marks: question.marks ?? null,
     questionType: question.questionType || 'unknown',
     difficulty: question.difficulty || 'unknown',

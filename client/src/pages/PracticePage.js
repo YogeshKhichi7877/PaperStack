@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Brain, CheckCircle2, Clock3, Loader2, RotateCcw, Target, XCircle } from 'lucide-react';
 import MathAnswer from '../components/MathAnswer';
+import QuestionFigure from '../components/QuestionFigure';
 import { createPracticeSession, getLearningDashboard, getPracticeSession, submitPracticeAttempt } from '../services/learningApi';
 import { MasteryBar } from './LearningTodayPage';
 import LearningNav from '../components/LearningNav';
@@ -134,6 +135,7 @@ export default function PracticePage({ user, toast }) {
         <section className="u4-question-card" aria-labelledby="practice-question">
           <div className="u4-question-meta"><span>{question.sourceType === 'PYQ' ? 'Previous-year question' : question.generatedByAI || question.sourceType === 'PAPERSTACK_GENERATED' ? 'AI-generated practice' : 'PaperStack practice'}</span><span>{question.difficulty}</span><span>{question.marks || 1} marks</span></div>
           <h2 id="practice-question">{question.questionText}</h2>
+          <QuestionFigure key={`${question._id}-${question.figure?.sha256}`} question={question} />
           {question.options?.length ? <fieldset className="u4-options" aria-labelledby="practice-question">{question.options.map((option, optionIndex) => {
             const isCorrect = Boolean(result && correctAnswer === option);
             const isWrong = Boolean(result && answer === option && !result.evaluation.correct);

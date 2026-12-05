@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { normalizeBranch: canonicalBranch } = require('../utils/branches');
-const pdfParse = require('pdf-parse');
+const { PDFParse } = require('pdf-parse');
+const { extractMetadataOcr } = require('./metadataOcrService');
 const {
   FLAT_SUBJECT_CATALOG,
   normalizeSubjectText,
@@ -170,34 +171,158 @@ function detectBranch(source, subject) {
   return { value: '', confidence: 0, reason: 'branch not detected' };
 }
 
+
 function detectYear(source) {
-  const yearSource = String(source || '').replace(/[_-]+/g, ' ');
-  const years = Array.from(yearSource.matchAll(/\b(20\d{2})\b/g))
-    .map((match) => Number(match[1]))
-    .filter((year) => year >= 2000 && year <= MAX_REASONABLE_YEAR);
+  const text = String(source || '');
 
-  if (!years.length) return { value: null, confidence: 0, reason: 'year not detected' };
+  // Detect dates printed in the examination header.
+  // Supports DD/MM/YY and DD/MM/YYYY,
+  // including hyphens, dots and OCR spacing.
+  const datePattern =
+    /\bdate\s*[:.\-]?\s*(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4}|\d{2})(?!\d)/gi;
 
-  const counts = new Map();
-  years.forEach((year) => counts.set(year, (counts.get(year) || 0) + 1));
-  const ranked = Array.from(counts.entries()).sort((a, b) => {
-    if (b[1] !== a[1]) return b[1] - a[1];
-    return b[0] - a[0];
-  });
+  const dateYears = new Set();
 
+  for (const match of text.matchAll(datePattern)) {
+    const day = Number(match[1]);
+    const month = Number(match[2]);
+
+    let year = Number(match[3]);
+
+    // Convert 26 into 2026.
+    if (match[3].length === 2) {
+      year += 2000;
+    }
+
+    if (
+      year < 2000 ||
+      year > MAX_REASONABLE_YEAR ||
+      month < 1 ||
+      month > 12 ||
+      day < 1 ||
+      day > new Date(year, month, 0).getDate()
+    ) {
+      continue;
+    }
+
+    dateYears.add(year);
+  }
+
+  // Do not guess when conflicting dates are found.
+  if (dateYears.size > 1) {
+    return {
+      value: null,
+      confidence: 0,
+      reason: 'Conflicting examination dates found',
+    };
+  }
+
+  if (dateYears.size === 1) {
+    return {
+      value: [...dateYears][0],
+      confidence: 96,
+      reason: 'Year detected from examination date',
+    };
+  }
+
+// Detect explicitly labelled examination years.
+// Prioritize these over academic session years.
+
+const examYearPattern =
+  /\b(?:exam(?:ination)?\s+(?:held(?:\s+(?:in|on))?|year)|year\s+of\s+exam(?:ination)?)\s*[:.\-]?\s*(20\d{2})\b/gi;
+
+const explicitExamYears = new Set(
+  Array.from(text.matchAll(examYearPattern))
+    .map(match => Number(match[1]))
+    .filter(year =>
+      year >= 2000 &&
+      year <= MAX_REASONABLE_YEAR
+    )
+);
+
+if (explicitExamYears.size > 1) {
   return {
-    value: ranked[0][0],
-    confidence: ranked[0][1] > 1 ? 94 : 84,
-    reason: ranked[0][1] > 1 ? 'year repeated in paper' : 'year found in paper',
+    value: null,
+    confidence: 0,
+    reason: 'Conflicting explicit examination years found',
   };
 }
 
+if (explicitExamYears.size === 1) {
+  return {
+    value: [...explicitExamYears][0],
+    confidence: 95,
+    reason: 'Year detected from explicit examination label',
+  };
+}
+
+  // Fallback: detect standalone four-digit years.
+  const yearSource = text.replace(/[_-]+/g, ' ');
+
+  const years = Array.from(
+    yearSource.matchAll(/\b(20\d{2})\b/g)
+  )
+    .map(match => Number(match[1]))
+    .filter(
+      year =>
+        year >= 2000 &&
+        year <= MAX_REASONABLE_YEAR
+    );
+
+  if (!years.length) {
+    return {
+      value: null,
+      confidence: 0,
+      reason: 'Year not detected',
+    };
+  }
+
+  const uniqueYears = [...new Set(years)];
+
+  if (uniqueYears.length > 1) {
+    return {
+      value: null,
+      confidence: 0,
+      reason: 'Multiple possible examination years',
+    };
+  }
+
+  return {
+    value: uniqueYears[0],
+    confidence: years.length > 1 ? 94 : 84,
+    reason: 'Four-digit year found in paper',
+  };
+}
+
+
+function enoughText(text) {
+  return text.trim().length >= 80 && (text.match(/\p{L}{2,}/gu) || []).length >= 8;
+}
+
 async function extractPdfText(buffer) {
+  let parser;
+  let nativeText = '';
+  let firstPageText = '';
   try {
-    const data = await pdfParse(buffer, { max: 3 });
-    return String(data?.text || '').replace(/\s+/g, ' ').trim();
+    parser = new PDFParse({ data: buffer });
+    const result = await parser.getText({ first: 2, pageJoiner: '', disableNormalization: true });
+    firstPageText = String(result.pages?.[0]?.text || '');
+    nativeText = (result.pages || []).map(page => page.text || '').join(' ').replace(/\s+/g, ' ').trim();
   } catch (error) {
-    return '';
+    console.warn('Metadata PDF extraction failed:', error.name);
+  } finally {
+    if (parser) await parser.destroy().catch(() => {});
+  }
+  if (enoughText(firstPageText)) return { text: nativeText, method: 'native' };
+  try {
+    const result = await extractMetadataOcr(buffer);
+    const ocrText = result.text.replace(/\s+/g, ' ').trim();
+    if (ocrText) return { text: `${ocrText} ${nativeText}`.trim(), method: 'local_ocr', pagesRead: result.pagesRead };
+    return { text: nativeText, method: nativeText ? 'native' : 'none', warning: 'Local OCR did not find readable text. Check the photograph and enter missing details manually.' };
+  } catch (error) {
+    const code = typeof error.code === 'string' && /^METADATA_OCR_[A-Z_]+$/.test(error.code) ? error.code : 'METADATA_OCR_FAILED';
+    console.warn('Metadata OCR unavailable:', code);
+    return { text: nativeText, method: nativeText ? 'native' : 'none', warning: `Local OCR could not complete (${code}). Enter missing details manually or retry detection.` };
   }
 }
 
@@ -244,7 +369,8 @@ function buildWarnings(metadata, fieldConfidence, textAvailable) {
 }
 
 async function buildRuleAnalysis(file) {
-  const text = await extractPdfText(file.buffer);
+  const extraction = await extractPdfText(file.buffer);
+  const text = extraction.text;
   const source = `${file.originalname || ''} ${text}`;
   const subjectMatch = detectSubject(file.originalname, text);
   const subject = subjectMatch.subject;
@@ -275,6 +401,7 @@ async function buildRuleAnalysis(file) {
 
   const overall = calculateOverall(fieldConfidence);
   const warnings = buildWarnings(metadata, fieldConfidence, Boolean(text));
+  if (extraction.warning) warnings.push(extraction.warning);
 
   return {
     source: 'rules',
@@ -289,6 +416,8 @@ async function buildRuleAnalysis(file) {
     },
     extraction: {
       textAvailable: Boolean(text),
+      method: extraction.method,
+      pagesRead: extraction.pagesRead || null,
       textPreview: text.slice(0, 700),
       fileHash: hashBuffer(file.buffer),
       fileSize: file.size,
@@ -355,10 +484,21 @@ function mergeAiAnalysis(ruleAnalysis, aiResult) {
   };
 }
 
-async function analyzeContributionFile(file) {
+async function analyzeContributionFile(file, { allowExternalAi = false } = {}) {
   const ruleAnalysis = await buildRuleAnalysis(file);
   const aiStatus = getFreeAiStatus();
   const needsAi = shouldUseAi(ruleAnalysis);
+
+  // The current upload endpoint has no recorded external AI consent yet.
+  // Do not forward any upload to a provider without trusted server authorization.
+  if (!allowExternalAi) {
+    return {
+      ...ruleAnalysis,
+      resultStatus: needsAi ? 'partial' : 'local_only',
+      degraded: needsAi,
+      ai: { ...aiStatus, attempted: false, used: false, reason: 'Upload analysis uses local processing; external AI is not authorized here.' },
+    };
+  }
 
   if (!needsAi || !aiStatus.configured) {
     return {

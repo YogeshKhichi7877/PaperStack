@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/.env
+**/.env.*
+**/build
+.cache
+client
+**/__pycache__
+**/*.pdf
+**/*.log

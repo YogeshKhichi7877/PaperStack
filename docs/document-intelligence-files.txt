@@ -1,0 +1,186 @@
+Accumulated local changes for Document Intelligence V1, 2026-12-04
+M = modified tracked file; ?? = new untracked file. No commit or push.
+Runtime caches, secrets and generated build/test outputs are excluded by .gitignore.
+
+ M .gitignore
+ M client/package-lock.json
+ M client/package.json
+ M client/src/components/QuestionText.js
+ M client/src/components/RelatedPyqs.js
+ M client/src/pages/AdminQuestionExtractionPage.js
+ M client/src/pages/AskPaperStackPage.js
+ M client/src/pages/ImportantTopicsPage.js
+ M client/src/pages/InteractiveQuestionsPage.js
+ M client/src/pages/MockEvaluationPage.js
+ M client/src/pages/MockExamGeneratorPage.js
+ M client/src/pages/PracticePage.js
+ M client/src/pages/PyqIntelligencePage.js
+ M client/src/pages/SemesterSurvivalPage.js
+ M server/.env.example
+ M server/index.js
+ M server/models/AiAnswerCache.js
+ M server/models/Paper.js
+ M server/models/Question.js
+ M server/models/QuestionSolution.js
+ M server/models/Resource.js
+ M server/package-lock.json
+ M server/package.json
+ M server/routes/askPaperStackRoutes.js
+ M server/routes/examWarRoomRoutes.js
+ M server/routes/importantTopicsRoutes.js
+ M server/routes/mockEvaluationRoutes.js
+ M server/routes/pyqIntelligenceRoutes.js
+ M server/routes/questionExtractionRoutes.js
+ M server/routes/questionRoutes.js
+ M server/routes/revisionSheetRoutes.js
+ M server/services/askPaperStackService.js
+ M server/services/bulkPaperImportService.js
+ M server/services/mockExamService.js
+ M server/services/paperProcessingIntegration.test.js
+ M server/services/paperProcessingQueue.js
+ M server/services/pyqIntelligenceService.js
+ M server/services/questionBlocksService.js
+ M server/services/questionExtractionService.js
+ M server/services/questionService.js
+?? .dockerignore
+?? Dockerfile.documents
+?? client/scripts/verify-document-review-browser.cjs
+?? client/src/components/CancelDocumentJob.js
+?? client/src/components/CancelDocumentJob.test.js
+?? client/src/components/CandidateFigureReview.js
+?? client/src/components/CandidateFigureReview.test.js
+?? client/src/components/CandidateMerge.js
+?? client/src/components/CandidateMerge.test.js
+?? client/src/components/CandidateReviewHistory.js
+?? client/src/components/CandidateReviewHistory.test.js
+?? client/src/components/CandidateSplit.js
+?? client/src/components/CandidateSplit.test.js
+?? client/src/components/DocumentFigureCrop.js
+?? client/src/components/DocumentFigureCrop.test.js
+?? client/src/components/DocumentPdfCanvas.js
+?? client/src/components/DocumentPermissionImpact.js
+?? client/src/components/DocumentPermissionImpact.test.js
+?? client/src/components/DocumentPermissions.js
+?? client/src/components/DocumentPermissions.test.js
+?? client/src/components/DocumentSourcePreview.css
+?? client/src/components/DocumentSourcePreview.js
+?? client/src/components/DocumentSourcePreview.test.js
+?? client/src/components/ManualQuestionEntry.js
+?? client/src/components/ManualQuestionEntry.test.js
+?? client/src/components/PublishedQuestionOrder.js
+?? client/src/components/PublishedQuestionOrder.test.js
+?? client/src/components/QuestionFigure.js
+?? client/src/components/QuestionFigure.test.js
+?? client/src/components/StoredFigurePreview.js
+?? client/src/components/StoredFigurePreview.test.js
+?? client/src/components/documentSourceRegions.js
+?? client/src/components/documentSourceRegions.test.js
+?? docs/document-benchmark-guide.md
+?? docs/document-integration-guide.md
+?? docs/document-intelligence-baseline.json
+?? docs/document-intelligence-files.txt
+?? docs/document-intelligence-live-verification.md
+?? docs/document-intelligence-plan.md
+?? docs/document-intelligence-release.md
+?? docs/document-review-simplification.md
+?? document-engine/DEPENDENCIES.md
+?? document-engine/README.md
+?? document-engine/app/__init__.py
+?? document-engine/app/block_normalizer.py
+?? document-engine/app/cli.py
+?? document-engine/app/diagnostics.py
+?? document-engine/app/docling_parser.py
+?? document-engine/app/doctor.py
+?? document-engine/app/model_assets.py
+?? document-engine/app/preflight.py
+?? document-engine/app/provision_models.py
+?? document-engine/compose.integration.yml
+?? document-engine/dependency-inventory.json
+?? document-engine/requirements-parser.txt
+?? document-engine/requirements-preflight.txt
+?? document-engine/tests/generate_benchmark_fixture.py
+?? document-engine/tests/test_block_normalizer.py
+?? document-engine/tests/test_docling_parser.py
+?? document-engine/tests/test_model_assets.py
+?? document-engine/tests/test_preflight.py
+?? server/models/DocumentBatch.js
+?? server/models/DocumentFigureAsset.js
+?? server/models/ExtractionRun.js
+?? server/models/QuestionCandidate.js
+?? server/plugins/documentPermissionReads.js
+?? server/routes/publishedFigureRoutes.test.js
+?? server/routes/questionCandidateRoutes.js
+?? server/routes/questionCandidateRoutes.test.js
+?? server/scripts/benchmark-document-extraction.js
+?? server/scripts/benchmark-document-extraction.test.js
+?? server/scripts/benchmark-document-pdfs.js
+?? server/scripts/benchmark-document-pdfs.test.js
+?? server/scripts/document-artifact-retention.js
+?? server/scripts/document-figure-retention.js
+?? server/scripts/document-local-integration.js
+?? server/scripts/document-local-integration.test.js
+?? server/scripts/document-real-integration.js
+?? server/scripts/render-figure-crop.js
+?? server/services/candidateFigureApprovalService.js
+?? server/services/candidateFigureApprovalService.test.js
+?? server/services/candidateFigureAttachmentService.js
+?? server/services/candidateFigureAttachmentService.test.js
+?? server/services/candidateFigureReadService.js
+?? server/services/candidateFigureReadService.test.js
+?? server/services/candidateFigureRegionService.js
+?? server/services/candidateFigureRegionService.test.js
+?? server/services/candidateFigureReview.test.js
+?? server/services/candidateMergeService.js
+?? server/services/candidateMergeService.test.js
+?? server/services/candidateReviewProgress.js
+?? server/services/candidateReviewProgress.test.js
+?? server/services/candidateSplitService.js
+?? server/services/candidateSplitService.test.js
+?? server/services/documentAccessService.js
+?? server/services/documentAccessService.test.js
+?? server/services/documentArtifactService.js
+?? server/services/documentArtifactService.test.js
+?? server/services/documentBatchService.js
+?? server/services/documentBatchService.test.js
+?? server/services/documentCancellationService.js
+?? server/services/documentCancellationService.test.js
+?? server/services/documentFailureMessages.js
+?? server/services/documentOcrBoundaryRegression.test.js
+?? server/services/documentParserDiagnostics.test.js
+?? server/services/documentParserService.js
+?? server/services/documentParserService.test.js
+?? server/services/documentPermissionImpactService.js
+?? server/services/documentPermissionImpactService.test.js
+?? server/services/documentPermissions.js
+?? server/services/documentProcessingService.js
+?? server/services/documentProcessingService.test.js
+?? server/services/documentQueueService.js
+?? server/services/documentQueueService.test.js
+?? server/services/documentRecoveryRegression.test.js
+?? server/services/documentRetentionService.js
+?? server/services/documentRetentionService.test.js
+?? server/services/documentSegmentationService.js
+?? server/services/documentSegmentationService.test.js
+?? server/services/documentStructureAiService.js
+?? server/services/documentStructureAiService.test.js
+?? server/services/documentStructureService.js
+?? server/services/documentStructureService.test.js
+?? server/services/documentWorkerStatus.test.js
+?? server/services/figureCropRenderer.js
+?? server/services/figureCropRenderer.test.js
+?? server/services/figurePublication.test.js
+?? server/services/figureRetentionService.js
+?? server/services/figureRetentionService.test.js
+?? server/services/figureSourceValidation.js
+?? server/services/figureSourceValidation.test.js
+?? server/services/privateFigureStorageService.js
+?? server/services/publishedFigureService.js
+?? server/services/publishedFigureService.test.js
+?? server/services/questionCandidateService.js
+?? server/services/questionCandidateService.test.js
+?? server/services/questionCleanupService.js
+?? server/services/questionCleanupService.test.js
+?? server/services/questionOrderService.js
+?? server/services/questionOrderService.test.js
+?? server/testFixtures/documentGold.js
+?? server/workers/documentWorker.js

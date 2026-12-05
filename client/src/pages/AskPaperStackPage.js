@@ -1149,7 +1149,7 @@ export default function AskPaperStackPage({
                                     </div>
 
                                     <p>
-                                      <QuestionText inline>{item.questionText}</QuestionText>
+                                      <QuestionText inline question={item}>{item.questionText}</QuestionText>
                                     </p>
                                   </div>
 

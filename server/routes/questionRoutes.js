@@ -158,6 +158,15 @@ router.get('/', async (req, res) => {
     res.status(500).json({ error: 'Failed to load questions' });
   }
 });
+router.get('/:questionId/figure', async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  if (!validObjectId(req.params.questionId) || !/^[a-f0-9]{64}$/.test(String(req.query.version || ''))) return res.status(400).json({ error: 'Invalid diagram reference' });
+  try {
+    const png = await require('../services/publishedFigureService').readPublishedFigure(req.params.questionId, req.query.version);
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+    res.type('png').send(png);
+  } catch (error) { res.status(error.statusCode || 503).json({ error: 'Question diagram is unavailable. Retry or check the original paper.' }); }
+});
 
 router.get('/:questionId', async (req, res) => {
   try {

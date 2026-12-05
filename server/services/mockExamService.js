@@ -629,6 +629,7 @@ function publicQuestion(
     questionText:
       question.questionText ||
       '',
+    figure: require('./publishedFigureService').publicFigure(question),
     marks,
     sectionKey:
       section.key,

@@ -18,6 +18,7 @@
   "author": "Yogesh Khinchi",
   "dependencies": {
     "@react-oauth/google": "^0.13.5",
+    "@techstark/opencv-js": "4.11.0-release.1",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.1",
@@ -26,6 +27,8 @@
     "axios": "^1.13.2",
     "katex": "^0.18.9",
     "lucide-react": "^1.48.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "react-helmet-async": "^2.0.5",

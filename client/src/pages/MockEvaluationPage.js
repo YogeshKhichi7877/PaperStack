@@ -1141,7 +1141,7 @@ export default function MockEvaluationPage({
                       </span>
 
                       <h2>
-                        <QuestionText inline>{currentQuestion.questionText}</QuestionText>
+                        <QuestionText inline question={currentQuestion}>{currentQuestion.questionText}</QuestionText>
                       </h2>
                     </div>
                   </div>
@@ -1440,7 +1440,7 @@ export default function MockEvaluationPage({
                             </small>
 
                             <h3>
-                              <QuestionText inline>{question.questionText}</QuestionText>
+                              <QuestionText inline question={question}>{question.questionText}</QuestionText>
                             </h3>
                           </div>
                         </div>

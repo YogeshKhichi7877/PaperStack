@@ -91,7 +91,7 @@ module.exports = function createBulkPaperImportRouter({ authenticateAdmin, uploa
   router.patch('/papers/:paperId/metadata', async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.paperId)) return res.status(400).json({ message: 'Invalid paper ID.' });
     try {
-      const paper = await Paper.findById(req.params.paperId);
+      const paper = await Paper.findById(req.params.paperId).select('+documentPermissions +documentPermissionAudit');
       if (!paper) return res.status(404).json({ message: 'Paper not found.' });
       if (['queued', 'processing'].includes(paper.questionExtractionStatus)) return res.status(409).json({ message: 'Wait until processing finishes before reviewing metadata.' });
       const body = req.body || {}, semester = Number(body.semester), year = Number(body.year);
@@ -109,7 +109,9 @@ module.exports = function createBulkPaperImportRouter({ authenticateAdmin, uploa
       const { resolveSubject } = require('../services/subjectService');
       const subject = resolveSubject(updates);
       await Question.updateMany({ paperId: paper._id }, { $set: { subject: subject.name, subjectCode: subject.code || updates.subjectCode, subjectKey: subject.key, branch: updates.branch, semester, year, examType: updates.examType } });
-      paper.reviewStatus = 'approved'; await paper.save();
+      paper.reviewStatus = 'approved';
+      require('../services/automaticDocumentPermissions').establishPermissions(paper, req.admin?._id || req.admin?.username || 'admin');
+      await paper.save();
       await require('../services/questionExtractionService').syncPaperQuestionReview(paper._id);
       return res.json({ success: true, paper });
     } catch { return res.status(503).json({ message: 'Metadata could not be saved.' }); }

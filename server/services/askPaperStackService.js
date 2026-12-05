@@ -221,6 +221,7 @@ function mapEvidenceQuestion(question = {}) {
     _id: String(question._id || ''),
     questionLabel: question.questionLabel || '',
     questionText: question.questionText || '',
+    figure: require('./publishedFigureService').publicFigure(question),
     subject: question.subject || '',
     subjectCode: question.subjectCode || '',
     examType: question.examType || '',

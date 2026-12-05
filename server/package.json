@@ -7,6 +7,10 @@
     "test": "node --test",
     "start": "node index.js",
     "dev": "node --watch index.js",
+    "worker:documents": "node workers/documentWorker.js",
+    "documents:retention": "node scripts/document-artifact-retention.js",
+    "documents:benchmark": "node scripts/benchmark-document-pdfs.js",
+    "documents:integration": "node scripts/document-local-integration.js --local-only",
     "migrate:resources:dry": "node scripts/backfillResources.js --dry-run",
     "migrate:resources": "node scripts/backfillResources.js",
     "migrate:update4:dry": "node scripts/migrate-update4.js",
@@ -14,7 +18,8 @@
     "migrate:subjects:dry": "node scripts/reconcile-subjects.js",
     "migrate:subjects": "node scripts/reconcile-subjects.js --apply",
     "questions:status": "node scripts/question-model-status.js",
-    "questions:extract": "node scripts/extract-questions.js"
+    "questions:extract": "node scripts/extract-questions.js",
+    "documents:figures:retention": "node scripts/document-figure-retention.js"
   },
   "keywords": [],
   "author": "",
@@ -27,6 +32,7 @@
     "archiver": "^8.0.0",
     "axios": "^1.20.0",
     "bcryptjs": "^3.0.3",
+    "bullmq": "5.81.6",
     "cloudinary": "^2.11.0",
     "compression": "^1.8.2",
     "cors": "^2.8.5",
@@ -36,13 +42,14 @@
     "google-auth-library": "^10.9.0",
     "helmet": "^8.1.0",
     "ioredis": "^5.11.1",
-    "jszip": "^3.10.1",
     "jsonwebtoken": "^9.0.3",
+    "jszip": "^3.10.1",
     "mathjs": "^15.2.0",
     "mongoose": "^9.0.2",
     "multer": "^2.0.2",
     "nodemailer": "^10.0.9",
     "pdf-parse": "^2.4.5",
-    "zod": "^4.6.5"
+    "zod": "^4.6.5",
+    "@napi-rs/canvas": "0.1.80"
   }
 }

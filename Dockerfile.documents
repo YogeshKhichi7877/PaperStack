@@ -1,0 +1,24 @@
+FROM node:22-bookworm-slim AS node
+FROM python:3.12-slim-bookworm
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY server/package.json server/package-lock.json ./server/
+RUN npm ci --prefix server --omit=dev
+COPY document-engine/requirements*.txt ./document-engine/
+# The parser explicitly uses CPU. Install CPU wheels first so Linux does not
+# download multi-gigabyte CUDA libraries it will never use.
+RUN pip install --no-cache-dir --timeout 120 --retries 5 --index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu torchvision==0.29.2+cpu
+RUN pip install --no-cache-dir --timeout 120 --retries 5 -r document-engine/requirements-parser.txt \
+    && pip check
+COPY document-engine/app ./document-engine/app
+RUN cd document-engine && python -m app.provision_models --directory /opt/document-models
+COPY server ./server
+ENV DOCUMENT_PIPELINE=docling DOCUMENT_PYTHON=/usr/local/bin/python DOCUMENT_MODELS_DIR=/opt/document-models \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=2 HF_HUB_OFFLINE=1
+RUN useradd --create-home --uid 10001 paperstack
+USER paperstack
+CMD ["node", "server/workers/documentWorker.js"]

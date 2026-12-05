@@ -20,6 +20,10 @@ import './components/CompactLayout.css';
 import PaperVerificationModal from './components/PaperVerificationModal';
 import { getSubjectHubPath } from './utils/subjectRoute';
 import SmartPaperUpload from './components/SmartPaperUpload';
+import FeatureAnnouncementBanner from './components/FeatureAnnouncementBanner';
+import NewOcrBanner from './components/NewOcrBanner';
+import FeatureInterestAdminPanel from './components/admin/FeatureInterestAdminPanel';
+import './components/FeatureBanners.css';
 import BulkPaperImport from './components/BulkPaperImport';
 import { analyzeContributionPdf } from './services/contributionApi';
 import {
@@ -450,6 +454,7 @@ export function Navbar({ user, setUser, isAdmin, setIsAdmin, toast }) {
               { to: '/admin/reports', label: 'Reports' },
               { to: '/admin/question-extraction', label: 'Question Extraction' },
               { to: '/admin/question-solutions', label: 'Student Solutions' },
+              { to: '/admin/feature-interest', label: 'Feature Interest' },
             ],
           },
         ]
@@ -540,6 +545,7 @@ export function Navbar({ user, setUser, isAdmin, setIsAdmin, toast }) {
   );
 
   return (
+    <>
     <nav className={`navbar ps-navbar-v3 ${user ? 'has-user' : 'is-guest'}`} ref={menuRef} onKeyDown={(event) => {
       if (event.key === 'Escape' && menuOpen) {
         setMenuOpen(false);
@@ -606,6 +612,20 @@ export function Navbar({ user, setUser, isAdmin, setIsAdmin, toast }) {
         </div>
       </div>
     </nav>
+  {!isAdmin &&
+  !location.pathname.startsWith('/admin') && (
+    <>
+      <div className="ps-global-banners">
+        <FeatureAnnouncementBanner
+          key={user?.email || user?.username || 'guest'}
+          user={user}
+          toast={toast}
+        />
+      </div>
+    </>
+  )}
+
+    </>
   );
 }
 
@@ -1633,6 +1653,7 @@ function ContributePageNew({ user, setUser, isAdmin, setIsAdmin, toast }) {
       toast('Please wait for paper analysis to finish.', 'info');
       return;
     }
+    if (!formData.documentAuthorizationAccepted) { toast('Please confirm your authorization to share this paper.', 'warning'); return; }
     if (!formData.confirmChecked) {
       toast('Please confirm the paper information is correct.', 'warning');
       return;
@@ -1806,12 +1827,30 @@ function ContributePageNew({ user, setUser, isAdmin, setIsAdmin, toast }) {
                     <input type="text" placeholder="e.g. Computer Graphics Mid-Sem 2026" value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} required />
                   </div>
 
-                  <div className="form-group">
-                    <label>Branch <span>*</span></label>
-                    <select value={formData.branch} onChange={(e) => setFormData({ ...formData, branch: e.target.value })}>
-                      {OFFICIAL_BRANCHES.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}
-                    </select>
-                  </div>
+                 <div className="form-group">
+  <label>Branch <span>*</span></label>
+
+  <select
+    value={formData.branch}
+    onChange={(e) =>
+      setFormData({
+        ...formData,
+        branch: e.target.value
+      })
+    }
+    required
+  >
+    {OFFICIAL_BRANCHES.map(({ key, name }) => (
+      <option key={key} value={key}>
+        {name}
+      </option>
+    ))}
+
+    <option value="CSE & ECE">
+      Common Paper — CSE & ECE
+    </option>
+  </select>
+</div>
 
                   <div className="form-group">
                     <label>Semester <span>*</span></label>
@@ -1860,6 +1899,8 @@ function ContributePageNew({ user, setUser, isAdmin, setIsAdmin, toast }) {
                     </div>
                   )}
 
+                  <label style={{display:'block',marginBottom:12}}><input type="checkbox" required checked={!!formData.documentAuthorizationAccepted} onChange={e => setFormData({...formData,documentAuthorizationAccepted:e.target.checked})} /> I am authorized to share this paper and any attached solution for storage, source display, extraction, publication of reviewed questions and student practice.</label>
+                  <label style={{display:'block',marginBottom:12}}><input type="checkbox" checked={!!formData.externalAiAccepted} onChange={e => setFormData({...formData,externalAiAccepted:e.target.checked})} /> Optional: I authorize sending extracted text to an external AI provider for proofreading.</label>
                   <button type="submit" className="login-btn-gradient" disabled={submitting || analyzingPaper}>
                     {submitting ? <PaperStackLoader label="Uploading paper..." compact /> : 'Submit Contribution'}
                   </button>
@@ -3336,10 +3377,27 @@ function AdminUploadCenter({ user, setUser, isAdmin, setIsAdmin, toast }) {
                   <input value={singleForm.subjectCode} onChange={(e) => setSingleForm({ ...singleForm, subjectCode: e.target.value })} placeholder="DSA" />
                 </label>
                 <label>Branch <span>*</span>
-                  <select value={singleForm.branch} onChange={(e) => setSingleForm({ ...singleForm, branch: e.target.value })}>
-                    {OFFICIAL_BRANCHES.map(({ key }) => <option key={key} value={key}>{key}</option>)}
-                  </select>
-                </label>
+  <select
+    value={singleForm.branch}
+    onChange={(e) =>
+      setSingleForm({
+        ...singleForm,
+        branch: e.target.value
+      })
+    }
+    required
+  >
+    {OFFICIAL_BRANCHES.map(({ key }) => (
+      <option key={key} value={key}>
+        {key}
+      </option>
+    ))}
+
+    <option value="CSE & ECE">
+      Common Paper — CSE & ECE
+    </option>
+  </select>
+</label>
                 <label>Semester <span>*</span>
                   <select value={singleForm.semester} onChange={(e) => setSingleForm({ ...singleForm, semester: e.target.value })}>
                     {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => <option key={sem} value={sem}>Semester {sem}</option>)}
@@ -3469,6 +3527,12 @@ export default function App() {
   const appRoutes = (
     <Router>
       <PresenceTracker user={user} isAdmin={isAdmin} />
+       <NewOcrBanner
+      key={user?.email || user?.username || 'guest'}
+      user={user}
+      authReady={authReady}
+      isAdmin={isAdmin}
+    />
       <ToastStack toasts={toasts} dismissToast={dismissToast} />
       {databaseOffline && <div className="database-offline-banner" role="status">
         <strong>PaperStack data is temporarily unavailable.</strong>
@@ -3780,6 +3844,46 @@ export default function App() {
             </div> : <AdminAccessRequired setIsAdmin={setIsAdmin} toast={toast} />
           }
         />
+        <Route
+  path="/admin/feature-interest"
+  element={
+    isAdmin ? (
+      <div className="app-container">
+        <Navbar
+          user={user}
+          setUser={setUser}
+          isAdmin={isAdmin}
+          setIsAdmin={setIsAdmin}
+          toast={toast}
+        />
+
+        <main
+          className="container"
+          style={{
+            paddingTop: '32px',
+            paddingBottom: '48px'
+          }}
+        >
+          <h1>Feature Interest</h1>
+
+          <p style={{ marginBottom: '24px' }}>
+            Understand student demand before introducing
+            new features to PaperStack.
+          </p>
+
+          <FeatureInterestAdminPanel />
+        </main>
+
+        <Footer />
+      </div>
+    ) : (
+      <AdminAccessRequired
+        setIsAdmin={setIsAdmin}
+        toast={toast}
+      />
+    )
+  }
+/>
 
         <Route
           path="/admin/product-analytics"

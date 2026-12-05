@@ -601,7 +601,7 @@ function TopicCard({
                       </div>
 
                       <p>
-                        <QuestionText inline>{question.questionText}</QuestionText>
+                        <QuestionText inline question={question}>{question.questionText}</QuestionText>
                       </p>
                     </div>
 

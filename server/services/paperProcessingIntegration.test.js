@@ -6,7 +6,7 @@ const Paper = require('../models/Paper');
 const Question = require('../models/Question');
 const Contribution = require('../models/Contribution');
 const { syntheticPdf } = require('../testFixtures/pdf');
-const { extractPaperQuestions, persistQuestions, EXTRACTION_VERSION, chooseExtraction } = require('./questionExtractionService');
+const { extractPaperQuestions, EXTRACTION_VERSION, chooseExtraction } = require('./questionExtractionService');
 const { getProcessingJob, persistedJob, initialProcessingFields, queuePaperProcessing, processQueuedPaper, recoverPaperProcessing } = require('./paperProcessingQueue');
 const { isTransientError } = require('./paperProcessingErrors');
 function query(value) {
@@ -14,7 +14,11 @@ function query(value) {
 }
 function fixture(t, buffer, existing = []) {
   const paper = { _id: new mongoose.Types.ObjectId(), title:'Synthetic exam', subject:'Cloud Computing', subjectCode:'CS504', branch:'CSE', semester:5, year:2025, examType:'End-Sem', filePath:'https://res.cloudinary.com/test/raw/upload/paper.pdf', processing:{attempts:0} };
-  const updates=[], writes=[];
+  const updates=[], writes=[], drafts=[];
+  const Run=require('../models/ExtractionRun'), Candidate=require('../models/QuestionCandidate');
+  t.mock.method(Run,'create',async()=>({_id:new mongoose.Types.ObjectId()}));
+  t.mock.method(Run,'updateOne',async()=>({}));
+  t.mock.method(Candidate,'insertMany',async rows=>{ for(const row of rows){await new Candidate(row).validate();drafts.push(row.payload);}return rows;});
   t.mock.method(Paper,'findById',()=>query(paper));
   t.mock.method(Paper,'findOneAndUpdate',()=>query({...paper,processing:{attempts:1}}));
   t.mock.method(Paper,'updateOne',async(filter,update)=>{updates.push(update);return {matchedCount:1};});
@@ -33,29 +37,52 @@ function fixture(t, buffer, existing = []) {
     }
   });
   const deletion=t.mock.method(Question,'deleteMany',async()=>({deletedCount:0}));
-  return {paper,updates,writes,deletion};
+  return {paper,updates,writes,drafts,deletion};
 }
+test('staged extraction of a real synthetic PDF creates candidates and preserves published questions', async t => {
+  const previous = process.env.DOCUMENT_ENGINE_STAGING;
+  process.env.DOCUMENT_ENGINE_STAGING = 'true';
+  t.after(() => { if (previous === undefined) delete process.env.DOCUMENT_ENGINE_STAGING; else process.env.DOCUMENT_ENGINE_STAGING = previous; });
+  const f = fixture(t, syntheticPdf([['Q2(i) Explain memory paging in detail. [3]', 'Q2(ii) Compare paging with segmentation. [2]']]), [{ questionKey: 'q1', textHash: 'historical' }]);
+  const Run = require('../models/ExtractionRun');
+  const Candidate = require('../models/QuestionCandidate');
+  const runId = new mongoose.Types.ObjectId();
+  t.mock.method(Run, 'create', async () => ({ _id: runId }));
+  t.mock.method(Run, 'updateOne', async () => ({}));
+  const insert = t.mock.method(Candidate, 'insertMany', async docs => docs);
+  const result = await extractPaperQuestions({ paperId: f.paper._id, allowAi: false });
+  assert.equal(result.extractionStatus, 'partial');
+  assert.equal(result.candidateCount, 1);
+  assert.equal(result.totalQuestionCount, 1);
+  assert.equal(result.writtenQuestions, 0);
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.deletion.mock.callCount(), 0);
+  const saved = insert.mock.calls[0].arguments[0][0];
+  assert.equal(saved.runId, runId);
+  assert.match(saved.payload.questionText, /paging/);
+  assert.match(saved.payload.questionText, /segmentation/);
+  assert.equal(new Candidate(saved).reviewStatus, 'pending');
+});
 test('real text PDF processing saves questions and stages without AI',async t=>{
   const f=fixture(t,syntheticPdf([['Q1. Explain virtual memory allocation in detail. [5]','Q2(a) Explain paging and address translation. [3]','(b) Compare virtual and physical memory. [2]']]));
   const result=await extractPaperQuestions({paperId:f.paper._id,allowAi:false});
-  assert.equal(result.extractionStatus,'complete');assert.equal(result.detectedQuestions,2);
-  assert.deepEqual(f.writes.map(q=>q.questionKey),['q1','q2']);
+  assert.equal(result.extractionStatus,'partial');assert.equal(result.detectedQuestions,2);
+  assert.deepEqual(f.drafts.map(q=>q.questionKey),['q1','q2']);assert.equal(f.writes.length,0);
   assert.equal(result.ai.attempted,false);
-  assert.equal(f.writes[1].paperId,f.paper._id);
-  assert.equal(f.writes[1].sourceLocation.pageStart,1);
-  assert.match(f.writes[1].questionText,/\(a\).*paging/);
-  assert.match(f.writes[1].questionText,/\(b\).*physical memory/);
+  assert.equal(f.drafts[1].pageStart,1);
+  assert.match(f.drafts[1].questionText,/\(a\).*paging/);
+  assert.match(f.drafts[1].questionText,/\(b\).*physical memory/);
   const stages=f.updates.map(u=>u.$set?.['processing.stage']).filter(Boolean);
-  assert.deepEqual(stages,['extracting_metadata','extracting_questions','classifying','saving','completed']);
+  assert.deepEqual(stages,['extracting_metadata','extracting_questions','classifying','saving','needs_review']);
 });
 test('PDF-only import detects metadata and saves question records without manual input', async t => {
   const f = fixture(t, syntheticPdf([['CS504 Cloud Computing', 'Branch: CSE', 'Semester V End Semester Examination 2025', 'Maximum Marks: 25', 'Q1. Explain cloud computing and virtualization in detail. [5]', 'Q2(a) Compare public clouds with private clouds. [3]', '(b) Explain Infrastructure as a Service in detail. [2]']]));
   Object.assign(f.paper, { title: 'Detecting details', subject: '', subjectCode: '', branch: '', semester: null, examType: '', year: null, importBatchId: new mongoose.Types.ObjectId() });
   t.mock.method(require('./resourceService'), 'syncResourceFromPaper', async () => {});
   const result = await extractPaperQuestions({ paperId: f.paper._id, allowAi: false });
-  assert.equal(result.extractionStatus, 'complete'); assert.equal(result.detectedQuestions, 2);
-  assert.equal(f.writes[0].subjectCode, 'CS504'); assert.equal(f.writes[0].semester, 5); assert.equal(f.writes[0].year, 2025);
-  assert.ok(f.updates.some((update) => update.$set?.reviewStatus === 'approved'));
+  assert.equal(result.extractionStatus, 'partial'); assert.equal(result.detectedQuestions, 2);
+  assert.equal(f.drafts.length, 2); assert.equal(f.writes.length, 0); assert.ok(f.updates.some(update => update.$set?.subjectCode === 'CS504'));
+  assert.ok(f.updates.some((update) => update.$set?.reviewStatus === 'needs_review'));
 });
 test('unknown metadata keeps valid extracted questions for review instead of failing the paper', async t => {
   const f = fixture(t, syntheticPdf([['Unrecognized examination paper', 'Q1. Explain virtual memory allocation and address translation. [5]', 'Q2. Compare logical addresses and physical addresses in detail. [5]']]));
@@ -79,57 +106,6 @@ test('scanned PDF without OCR retains review state instead of inventing question
   assert.equal(r.detectedQuestions,0);assert.equal(r.extractionStatus,'failed');assert.deepEqual(r.unreadablePages,[1]);
   assert.equal(f.writes.length,0);
 });
-test('reprocessing preserves reviewed/manual keys and does not prune partial results',async t=>{
-  const f=fixture(t,syntheticPdf([[]]),[{questionKey:'q1',textHash:'protected'}]);
-  const q=(key,confidence)=>({questionKey:key,questionNumber:key.slice(1),questionText:`Explain the model for ${key}.`,marks:5,confidence,source:'rule'});
-  const r=await persistQuestions({paper:f.paper,selected:{source:'rule',questions:[q('q1',98),q('q2',75)],confidence:75,incomplete:true}});
-  assert.equal(r.protectedQuestionsSkipped,1);assert.equal(f.writes.length,1);assert.equal(f.writes[0].needsReview,true);
-  assert.equal(f.deletion.mock.callCount(),0);
-});
-
-test('reprocessing retires only old machine-extracted subpart records', async t => {
-  const f = fixture(t, syntheticPdf([[]]));
-  t.mock.method(Question, 'find', filter => query(filter.status === 'extracted' && filter.questionKey?.$in?.includes('q2-i') ? [
-    { questionKey: 'q2-i', questionText: 'Explain paging.' },
-    { questionKey: 'q2-ii', questionText: 'Explain segmentation.' },
-  ] : []));
-  await persistQuestions({ paper: f.paper, selected: { source: 'rule', confidence: 86, incomplete: true,
-    questions: [{ questionKey: 'q2', questionNumber: '2', questionText: '(i) Explain paging.\n(ii) Explain segmentation.',
-      mergedPartKeys: ['q2-i', 'q2-ii'], marks: 5, confidence: 86 }] } });
-  assert.equal(f.deletion.mock.callCount(), 1);
-  const filter = f.deletion.mock.calls[0].arguments[0];
-  assert.deepEqual(filter.questionKey.$in, ['q2-i', 'q2-ii']);
-  assert.equal(filter.status, 'extracted');
-  assert.deepEqual(filter['extraction.source'].$in, ['rule', 'ai']);
-});
-
-test('old subparts with missing source content are never deleted by a shorter merged parent', async t => {
-  const f = fixture(t, syntheticPdf([[]]));
-  t.mock.method(Question, 'find', filter => query(filter.status === 'extracted' && filter.questionKey?.$in?.includes('q2-i') ? [
-    { questionKey: 'q2-i', questionText: 'Explain paging and calculate the page fault rate for 25 references.' },
-  ] : []));
-  const selected = { source: 'rule', confidence: 98, incomplete: false, questions: [{
-    questionKey: 'q2', questionNumber: '2', questionText: '(i) Explain paging.', mergedPartKeys: ['q2-i'], marks: 5, confidence: 98,
-  }] };
-  await persistQuestions({ paper: f.paper, selected });
-  assert.equal(f.deletion.mock.callCount(), 0);
-  assert.equal(selected.incomplete, true);
-  assert.equal(f.writes[0].needsReview, true);
-});
-
-test('partial retries cannot overwrite a longer saved question with a fragment', async t => {
-  const f = fixture(t, syntheticPdf([[]]));
-  t.mock.method(Question, 'find', filter => query(filter.status === 'extracted' ? [
-    { questionKey: 'q2', questionText: '(i) Explain paging.\n(ii) Calculate the page fault rate for 25 references and explain the result.' },
-  ] : []));
-  const result = await persistQuestions({ paper: f.paper, selected: { source: 'rule', confidence: 75, incomplete: true, questions: [{
-    questionKey: 'q2', questionNumber: '2', questionText: '(i) Explain paging.', marks: 5, confidence: 75,
-  }] } });
-  assert.equal(f.writes.length, 0);
-  assert.equal(f.deletion.mock.callCount(), 0);
-  assert.equal(result.retainedQuestions, 1);
-});
-
 test('reviewing visible questions cannot mark a missing-page extraction complete', async t => {
   const f = fixture(t, syntheticPdf([[]]));
   f.paper.questionExtractionStatus = 'partial';
@@ -143,7 +119,7 @@ test('current extraction is idempotent and old versions can be reprocessed',asyn
   f.paper.questionExtractionStatus='complete';f.paper.questionCount=1;f.paper.questionExtractionVersion=EXTRACTION_VERSION;
   const r=await extractPaperQuestions({paperId:f.paper._id});assert.equal(r.skipped,true);assert.equal(f.writes.length,0);
   f.paper.questionExtractionVersion='question-extract-v1';
-  const migrated=await extractPaperQuestions({paperId:f.paper._id,allowAi:false});assert.equal(migrated.skipped,false);assert.equal(f.writes.length,1);
+  const migrated=await extractPaperQuestions({paperId:f.paper._id,allowAi:false});assert.equal(migrated.skipped,false);assert.equal(f.drafts.length,1);assert.equal(f.writes.length,0);
 });
 test('AI outage or incomplete response never discards valid local questions',()=>{
   const local={questionKey:'q1',questionText:'Explain paging.',confidence:75};
@@ -185,9 +161,10 @@ test('the queue worker processes a paper and exposes its persisted final result'
   t.mock.method(Paper, 'findByIdAndUpdate', async (id, update) => { apply(update); return f.paper; });
   t.mock.method(Paper, 'findOne', () => query(f.paper));
   const result = await processQueuedPaper(f.paper._id, { allowAi: false });
-  assert.equal(result.extractionStatus, 'complete');
-  assert.equal(result.totalQuestionCount, 2);
-  assert.equal(f.paper.processing.stage, 'completed');
+  assert.equal(result.extractionStatus, 'partial');
+  assert.equal(result.totalQuestionCount, 0);
+  assert.equal(result.candidateCount, 2);
+  assert.equal(f.paper.processing.stage, 'needs_review');
   assert.equal(f.paper.processing.attempts, 1);
 });
 

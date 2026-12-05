@@ -1,3 +1,4 @@
+import QuestionFigure from '../components/QuestionFigure';
 import React, {
   useEffect,
   useMemo,
@@ -1784,7 +1785,7 @@ export default function MockExamGeneratorPage({
                                 </div>
 
                                 <React.Suspense fallback={<p>{question.questionText}</p>}>
-                                  <MathAnswer className="ps-question-math" normalizePlainMath>{question.questionText}</MathAnswer>
+                                  <MathAnswer className="ps-question-math" normalizePlainMath>{question.questionText}</MathAnswer><QuestionFigure question={question} />
                                 </React.Suspense>
 
                                 {question.source ===

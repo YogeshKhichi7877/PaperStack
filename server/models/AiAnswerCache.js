@@ -34,4 +34,5 @@ aiAnswerCacheSchema.index(
 aiAnswerCacheSchema.index({ subjectCode: 1, mode: 1, status: 1, lastUsedAt: -1 });
 aiAnswerCacheSchema.index({ questionId: 1, status: 1, updatedAt: -1 });
 
+aiAnswerCacheSchema.plugin(require('../plugins/documentPermissionReads'), { linked: true });
 module.exports = mongoose.model('AiAnswerCache', aiAnswerCacheSchema);

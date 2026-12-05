@@ -1,11 +1,12 @@
 import React from 'react';
+import QuestionFigure from './QuestionFigure';
 
 const MathAnswer = React.lazy(() => import('./MathAnswer'));
 
-export default function QuestionText({ children, className = '', inline = false }) {
+export default function QuestionText({ children, className = '', inline = false, question }) {
   const fallbackClassName = ['ps-question-math', className].filter(Boolean).join(' ');
   return (
-    <React.Suspense fallback={inline
+    <><React.Suspense fallback={inline
       ? <span className={fallbackClassName}>{children}</span>
       : <div className={fallbackClassName}>{children}</div>}
     >
@@ -16,6 +17,6 @@ export default function QuestionText({ children, className = '', inline = false 
       >
         {children}
       </MathAnswer>
-    </React.Suspense>
+    </React.Suspense><QuestionFigure key={`${question?._id}-${question?.figure?.sha256}`} question={question} /></>
   );
 }

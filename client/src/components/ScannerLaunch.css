@@ -1,0 +1,505 @@
+
+/* ==================================
+   PAPERSTACK SCANNER ANNOUNCEMENT
+   ================================== */
+
+.ps-scanner-launch {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+
+  width: min(460px, calc(100% - 28px));
+
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+
+  padding: 28px;
+
+  border: 1px solid #d8eae8;
+  border-radius: 24px;
+
+  background: #ffffff;
+  color: #173b40;
+
+  box-shadow:
+    0 30px 90px rgba(8, 45, 50, 0.24);
+
+  font-family: inherit;
+  text-align: center;
+}
+
+.ps-scanner-launch::backdrop {
+  background: rgba(8, 30, 34, 0.55);
+  backdrop-filter: blur(5px);
+}
+
+.ps-scanner-launch[open] {
+  animation: psScannerAppear 280ms ease-out both;
+}
+
+@keyframes psScannerAppear {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Close button */
+
+.ps-scanner-launch-close {
+  position: absolute;
+  top: 13px;
+  right: 14px;
+
+  width: 32px;
+  height: 32px;
+
+  display: grid;
+  place-items: center;
+
+  border: 0;
+  border-radius: 50%;
+
+  background: #edf5f4;
+  color: #45656a;
+
+  font-size: 24px;
+  line-height: 1;
+
+  cursor: pointer;
+}
+
+.ps-scanner-launch-close:hover {
+  background: #dcece9;
+}
+
+/* New feature label */
+
+.ps-scanner-launch-eyebrow {
+  color: #087e8b;
+
+  font-size: 11px;
+  font-weight: 850;
+  letter-spacing: 0.11em;
+
+  text-align: left;
+
+  margin-bottom: 20px;
+  padding-right: 30px;
+}
+
+/* ==================================
+   PURE CSS SCANNER ILLUSTRATION
+   ================================== */
+
+.ps-scan-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  gap: clamp(12px, 4vw, 20px);
+
+  padding: 24px 12px;
+
+  border-radius: 18px;
+  background: #e6f5f2;
+}
+
+/* Smartphone body */
+
+.ps-art-phone {
+  position: relative;
+  flex-shrink: 0;
+
+  width: clamp(76px, 23vw, 104px);
+  aspect-ratio: 104 / 166;
+
+  border-radius: 18px;
+  background: #173b40;
+}
+
+/* Smartphone display */
+
+.ps-art-phone-screen {
+  position: absolute;
+
+  top: 10%;
+  left: 8%;
+  right: 8%;
+  bottom: 15%;
+
+  background: #c9e4df;
+  border-radius: 6px;
+}
+
+/* Scanned paper inside phone */
+
+.ps-art-scanned-paper {
+  position: absolute;
+
+  top: 14%;
+  left: 15%;
+
+  width: 70%;
+  height: 72%;
+
+  box-sizing: border-box;
+
+  background: white;
+  border: 2px solid #159c9c;
+
+  transform: rotate(-4deg);
+}
+
+.ps-art-paper-lines {
+  position: absolute;
+
+  top: 16%;
+  left: 14%;
+  right: 14%;
+  bottom: 17%;
+
+  background: repeating-linear-gradient(
+    to bottom,
+    #a7c4c1 0,
+    #a7c4c1 2px,
+    transparent 2px,
+    transparent 10px
+  );
+}
+
+/* Four scan corners */
+
+.ps-art-corner {
+  position: absolute;
+
+  width: 27%;
+  height: 21%;
+
+  border: 0 solid #109b9c;
+}
+
+.ps-art-corner.top-left {
+  top: 7%;
+  left: 7%;
+  border-top-width: 3px;
+  border-left-width: 3px;
+}
+
+.ps-art-corner.top-right {
+  top: 7%;
+  right: 7%;
+  border-top-width: 3px;
+  border-right-width: 3px;
+}
+
+.ps-art-corner.bottom-left {
+  bottom: 7%;
+  left: 7%;
+  border-bottom-width: 3px;
+  border-left-width: 3px;
+}
+
+.ps-art-corner.bottom-right {
+  bottom: 7%;
+  right: 7%;
+  border-bottom-width: 3px;
+  border-right-width: 3px;
+}
+
+/* Phone home button */
+
+.ps-art-home-button {
+  position: absolute;
+
+  width: 11%;
+  aspect-ratio: 1;
+
+  bottom: 4%;
+  left: 50%;
+
+  transform: translateX(-50%);
+
+  border-radius: 50%;
+  background: white;
+}
+
+/* Phone-to-PDF arrow */
+
+.ps-art-arrow {
+  position: relative;
+
+  flex: 0 1 70px;
+  min-width: 25px;
+  height: 4px;
+
+  background: #087e8b;
+  border-radius: 5px;
+}
+
+.ps-art-arrow::after {
+  content: '';
+
+  position: absolute;
+  right: 0;
+  top: 50%;
+
+  width: 14px;
+  height: 14px;
+
+  border-top: 4px solid #087e8b;
+  border-right: 4px solid #087e8b;
+
+  transform:
+    translateY(-50%)
+    rotate(45deg);
+}
+
+/* PDF document body */
+
+.ps-art-pdf {
+  position: relative;
+  flex-shrink: 0;
+
+  width: clamp(82px, 24vw, 110px);
+  aspect-ratio: 110 / 166;
+
+  box-sizing: border-box;
+
+  border: 1.5px solid #b2ceca;
+  border-radius: 8px;
+
+  background: #ffffff;
+}
+
+.ps-art-pdf-header {
+  position: absolute;
+
+  top: 10%;
+  left: 15%;
+  right: 15%;
+
+  height: 6%;
+
+  border-radius: 3px;
+  background: #087e8b;
+}
+
+.ps-art-pdf-lines {
+  position: absolute;
+
+  top: 24%;
+  bottom: 25%;
+  left: 15%;
+  right: 15%;
+
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.ps-art-pdf-lines span {
+  display: block;
+
+  width: 100%;
+  height: 3px;
+
+  border-radius: 1px;
+  background: #b1cbc8;
+}
+
+.ps-art-pdf-lines span:last-child {
+  width: 56%;
+}
+
+/* PDF label */
+
+.ps-art-pdf-label {
+  position: absolute;
+
+  right: 15%;
+  bottom: 7%;
+
+  width: 56%;
+  padding: 3px 0;
+
+  border-radius: 5px;
+
+  background: #087e8b;
+  color: white;
+
+  font-size: 12px;
+  font-weight: 850;
+
+  text-align: center;
+}
+
+/* ==================================
+   POPUP TEXT AND ACTIONS
+   ================================== */
+
+.ps-scanner-launch h2 {
+  margin: 23px 0 10px;
+
+  color: #173b40;
+
+  font-size: 26px;
+  font-weight: 850;
+
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+.ps-scanner-launch-tagline {
+  display: block;
+
+  color: #087e8b;
+  font-size: 17px;
+
+  margin-bottom: 10px;
+}
+
+.ps-scanner-launch p {
+  margin: 0;
+
+  color: #587174;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+/* Benefits */
+
+.ps-scanner-launch-benefits {
+  display: grid;
+  gap: 9px;
+
+  margin: 20px 0;
+
+  text-align: left;
+  color: #087e8b;
+
+  font-size: 12px;
+  font-weight: 650;
+}
+
+/* Primary CTA */
+
+.ps-scanner-launch-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  gap: 12px;
+
+  min-height: 49px;
+  padding: 12px 16px;
+
+  box-sizing: border-box;
+
+  border-radius: 12px;
+
+  background: linear-gradient(
+    135deg,
+    #0fa5a5,
+    #087581
+  );
+
+  box-shadow:
+    0 8px 20px rgba(8, 126, 139, 0.18);
+
+  color: white;
+  text-decoration: none;
+
+  font-size: 14px;
+  font-weight: 800;
+
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.ps-scanner-launch-primary:hover {
+  color: white;
+  transform: translateY(-2px);
+
+  box-shadow:
+    0 12px 26px rgba(8, 126, 139, 0.24);
+}
+
+.ps-scanner-launch-primary span {
+  font-size: 19px;
+}
+
+/* Secondary button */
+
+.ps-scanner-launch-secondary {
+  width: 100%;
+  margin-top: 9px;
+  padding: 12px;
+
+  border: 0;
+  background: transparent;
+
+  color: #587174;
+  font-weight: 650;
+
+  cursor: pointer;
+}
+
+.ps-scanner-launch-secondary:hover {
+  color: #087e8b;
+}
+
+.ps-scanner-launch-footer {
+  margin-top: 7px;
+
+  color: #789092;
+  font-size: 11px;
+}
+
+/* Keyboard accessibility */
+
+.ps-scanner-launch :focus-visible {
+  outline: 3px solid #20b9bc;
+  outline-offset: 3px;
+}
+
+/* Mobile responsiveness */
+
+@media (max-width: 480px) {
+  .ps-scanner-launch {
+    padding: 21px;
+    border-radius: 20px;
+  }
+
+  .ps-scanner-launch h2 {
+    font-size: 22px;
+  }
+
+  .ps-scan-art {
+    padding: 20px 10px;
+    gap: 12px;
+  }
+
+  .ps-scanner-launch p {
+    font-size: 13px;
+  }
+}
+
+/* Reduced motion accessibility */
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-scanner-launch[open] {
+    animation: none;
+  }
+
+  .ps-scanner-launch-primary {
+    transition: none;
+  }
+}

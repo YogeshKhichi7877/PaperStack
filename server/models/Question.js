@@ -54,6 +54,13 @@ const extractionSchema = new mongoose.Schema({
 }, { _id: false });
 
 const questionSchema = new mongoose.Schema({
+  // Internal provenance for the reviewed document-engine path. Historical
+  // questions remain valid without a candidate/run reference.
+  sourceCandidateId: { type: mongoose.Schema.Types.ObjectId, ref: 'QuestionCandidate', default: null, select: false },
+  figureAsset: { type: mongoose.Schema.Types.Mixed, select: false },
+  figure: { type: new mongoose.Schema({ sha256: String, caption: String, width: Number, height: Number }, { _id: false }), default: undefined },
+  sourceStructure: { type: mongoose.Schema.Types.Mixed, select: false },
+  extractionRunId: { type: mongoose.Schema.Types.ObjectId, ref: 'ExtractionRun', default: null, select: false },
   paperId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Paper',
@@ -288,6 +295,7 @@ questionSchema.index(
   }
 );
 
+questionSchema.plugin(require('../plugins/documentPermissionReads'));
 questionSchema.statics.QUESTION_SOURCES = QUESTION_SOURCES;
 questionSchema.statics.QUESTION_STATUSES = QUESTION_STATUSES;
 questionSchema.statics.QUESTION_DIFFICULTIES = QUESTION_DIFFICULTIES;

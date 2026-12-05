@@ -1,0 +1,431 @@
+import React, { useEffect, useRef, useState } from 'react';
+import ScannerCrop from './ScannerCrop';
+import wordmark from './paperstack-wordmark.png';
+import { makePdf } from './scannerPdf';
+import ScannerPdfReview from './ScannerPdfReview';
+import useLivePaperGuide from './useLivePaperGuide';
+import { detectPaper, processPaper, fullCorners } from './scannerVision';
+
+// Local scanner limits, independent of the upload API's file-size limit.
+const MAX_PAGES = 4;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_EDGE = 2600;
+
+async function withImage(blob, action) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('Image format could not be opened. Try JPG or PNG.'));
+      image.src = url;
+    });
+    return await action(image);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function prepareImage(file, rotate = false) {
+  return withImage(file, async image => {
+    const scale = Math.min(1, MAX_EDGE / Math.max(image.naturalWidth, image.naturalHeight));
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = rotate ? height : width;
+    canvas.height = rotate ? width : height;
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Image processing is unavailable in this browser.');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (rotate) {
+        ctx.translate(height, 0);
+        ctx.rotate(Math.PI / 2);
+      }
+      ctx.drawImage(image, 0, 0, width, height);
+      return await new Promise((resolve, reject) => {
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Could not prepare image.')), 'image/jpeg', 0.94);
+      });
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  });
+}
+
+function PagePreview({ page, index }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const next = URL.createObjectURL(page.blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [page.blob]);
+  return url ? <img src={url} alt={`Scanned page ${index + 1}`} /> : null;
+}
+
+export default function DocumentScanner({ onComplete, onClose }) {
+  const [pages, setPages] = useState([]);
+  const [pdf, setPdf] = useState(null);
+  const [finishMode, setFinishMode] = useState('clean');
+  const [editingId, setEditingId] = useState(null);
+  const editing = pages.find(page => page.id === editingId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [cameraState, setCameraState] = useState('off');
+  const [cameraReady, setCameraReady] = useState(false);
+  const [autoCapture, setAutoCapture] = useState(false);
+  const [devices, setDevices] = useState([]);
+  const [activeDevice, setActiveDevice] = useState('');
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const cameraSession = useRef(0);
+  const cameraRef = useRef(null);
+  const galleryRef = useRef(null);
+  const nextId = useRef(0);
+  const lock = useRef(false);
+  const alive = useRef(true);
+  const guide = useLivePaperGuide({
+    videoRef,
+    enabled: cameraState === 'live' && cameraReady && !busy && !editing && pages.length < MAX_PAGES,
+    armed: autoCapture,
+    onCapture: capturePage,
+    cameraSession,
+    lock,
+  });
+
+  // Release all tracks, including requests that resolve after closing.
+  useEffect(() => {
+    alive.current = true;
+    const release = () => {
+      cameraSession.current += 1;
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
+    };
+    const onPageHide = () => {
+      release();
+      if (alive.current) {
+        setCameraState('off');
+        setCameraReady(false);
+        setAutoCapture(false);
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      alive.current = false;
+      window.removeEventListener('pagehide', onPageHide);
+      release();
+    };
+  }, []);
+
+  function stopCamera() {
+    cameraSession.current += 1;
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraReady(false);
+    setAutoCapture(false);
+    setCameraState('off');
+  }
+
+  async function startCamera(deviceId) {
+    if (lock.current || pages.length >= MAX_PAGES) return;
+    stopCamera();
+    setError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Live camera needs HTTPS or localhost and a supported browser. Use Import photos or Device camera instead.');
+      return;
+    }
+    const session = cameraSession.current;
+    setCameraState('opening');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          width: { ideal: 1920 },
+          height: { ideal: 1440 },
+          ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } })
+        }
+      });
+      if (!alive.current || session !== cameraSession.current || !videoRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const video = videoRef.current;
+      video.srcObject = stream;
+      const track = stream.getVideoTracks()[0];
+      if (!track) throw new Error('No video track was returned.');
+      track.addEventListener('ended', () => {
+        if (!alive.current || session !== cameraSession.current) return;
+        stopCamera();
+        setError('Camera disconnected. Open it again or import a photo.');
+      }, { once: true });
+      setActiveDevice(track.getSettings?.().deviceId || deviceId || '');
+      setCameraState('live');
+      await video.play();
+      if (!alive.current || session !== cameraSession.current) return;
+      setCameraReady(video.readyState >= 2 && video.videoWidth > 0);
+      // Enumeration is optional; a failure must not disable a working camera.
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices();
+        if (alive.current && session === cameraSession.current) {
+          setDevices(list.filter(item => item.kind === 'videoinput' && item.deviceId));
+        }
+      } catch { /* Capture remains available. */ }
+    } catch (e) {
+      if (!alive.current || session !== cameraSession.current) return;
+      stopCamera();
+      const messages = {
+        NotAllowedError: 'Camera access denied. Allow camera permission for this site and retry.',
+        NotFoundError: 'No camera was found. Connect a webcam or import photos.',
+        NotReadableError: 'Camera is unavailable. Close other camera apps, check Windows privacy settings, and retry.',
+        OverconstrainedError: 'The selected camera is unavailable. Open the camera again to use the default.',
+        SecurityError: 'Camera access is blocked by browser or device security settings.'
+      };
+      setError(messages[e.name] || e.message || 'Could not open the camera. Import photos instead.');
+    }
+  }
+
+  function capturePage() {
+    if (lock.current || !cameraReady || editing || pages.length >= MAX_PAGES) return;
+    // One shot per explicit arming; never keep scanning the same sheet.
+    setAutoCapture(false);
+    run(async () => {
+      const video = videoRef.current;
+      if (!streamRef.current?.getVideoTracks().some(track => track.readyState === 'live') ||
+          !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        throw new Error('Camera is not ready. Open it again.');
+      }
+      const scale = Math.min(1, MAX_EDGE / Math.max(video.videoWidth, video.videoHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      try {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Image capture is unavailable in this browser.');
+        // Capture the entire video frame; the guide is visual only.
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob(value => value ? resolve(value) : reject(new Error('Could not capture page.')), 'image/jpeg', 0.94);
+        });
+        if (!alive.current) return;
+        const page = await smartPage(blob);
+        if (!alive.current) return;
+        setPages(old => old.length < MAX_PAGES ? [...old, page] : old);
+        if (pages.length + 1 >= MAX_PAGES) stopCamera();
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    });
+  }
+
+  async function run(action) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    try { await action(); }
+    catch (e) { if (alive.current) setError(e.message || 'Scanner operation failed. Please retry.'); }
+    finally { lock.current = false; if (alive.current) setBusy(false); }
+  }
+
+  function addImages(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!files.length) return;
+    run(async () => {
+      const available = MAX_PAGES - pages.length;
+      const errors = [];
+      const added = [];
+      if (files.length > available) errors.push(`Only ${MAX_PAGES} pages are allowed per scan.`);
+      for (const file of files.slice(0, available)) {
+        try {
+          if (file.size > MAX_IMAGE_BYTES) throw new Error('Image exceeds 20 MB.');
+          if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) throw new Error('Select a photograph.');
+          const blob = await prepareImage(file);
+          added.push(await smartPage(blob));
+        } catch (e) { errors.push(`${file.name}: ${e.message}`); }
+      }
+      if (!alive.current) return;
+      setPages(old => [...old, ...added]);
+      if (errors.length) setError(errors.join(' '));
+    });
+  }
+
+  function move(index, direction) {
+    if (lock.current) return;
+    setPages(old => {
+      const target = index + direction;
+      if (target < 0 || target >= old.length) return old;
+      const next = [...old];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  async function smartPage(original) {
+    const base = { id: ++nextId.current, original, blob: original, corners: fullCorners(), mode: 'natural' };
+    try {
+      const result = await detectPaper(original);
+      if (!result.corners || !result.reliable) return { ...base, corners: result.corners || fullCorners(), blurry: result.blurry, notice: 'Paper edges uncertain. Adjust corners or keep full photo.' };
+      // Auto-propose a crop; the full photograph is always retained for adjustment.
+      const blob = await processPaper(original, result.corners, 'clean');
+      return { ...base, blob, corners: result.corners, mode: 'clean', blurry: result.blurry, notice: 'Auto-cropped. Check all edges before continuing.' };
+    } catch (e) {
+      return { ...base, notice: 'Smart crop unavailable; original retained. Try Adjust crop again.' };
+    }
+  }
+
+  function rotate(page) {
+    run(async () => {
+      // Rotate the original and the processed output together; crop geometry follows.
+      const original = await prepareImage(page.original, true);
+      const blob = page.blob === page.original ? original : await prepareImage(page.blob, true);
+      const points = page.corners.map(([x,y]) => [1-y,x]);
+      const corners = [points[3],points[0],points[1],points[2]];
+      if (alive.current) setPages(old => old.map(p => p.id === page.id ? { ...p, original, blob, corners } : p));
+    });
+  }
+
+  function applyCrop(corners, mode) {
+    if (!editing) return;
+    run(async () => {
+      const blob = await processPaper(editing.original, corners, mode);
+      if (!alive.current) return;
+      setPages(old => old.map(p => p.id === editing.id ? { ...p, blob, corners, mode, notice: 'Crop adjusted. Check the preview.' } : p));
+      setEditingId(null);
+    });
+  }
+
+  function restoreOriginal() {
+    if (!editing || lock.current) return;
+    setPages(old => old.map(p => p.id === editing.id ? { ...p, blob: p.original, corners: fullCorners(), mode: 'natural', notice: 'Full original restored.' } : p));
+    setEditingId(null);
+  }
+
+  function applyAll() {
+    if (!pages.length || editing || pdf) return;
+    run(async () => {
+      stopCamera();
+      const updated = [];
+      // Commit only after every page has been processed successfully.
+      for (const page of pages) {
+        // Do not apply an unconfirmed proposed crop to other pages.
+        const corners = page.blob === page.original ? fullCorners() : page.corners;
+        const blob = await processPaper(page.original, corners, finishMode);
+        if (!alive.current) return;
+        updated.push({ ...page, blob, corners, mode: finishMode, notice: 'Finish applied. Check the preview.' });
+      }
+      if (alive.current) setPages(updated);
+    });
+  }
+
+  function finish() {
+    if (!pages.length || editing || pdf) return;
+    run(async () => {
+      stopCamera();
+      const result = await makePdf(pages);
+      if (alive.current) setPdf(result);
+    });
+  }
+
+  function confirmPdf() {
+    if (!pdf) return;
+    run(async () => {
+      // Pass exactly the reviewed PDF through the existing upload callback.
+      await onComplete(pdf.file);
+    });
+  }
+
+  if (pdf) return (
+    <section className="ps-scanner" aria-label="Review scanned PDF" aria-busy={busy}>
+      <ScannerPdfReview file={pdf.file} previews={pdf.previews} busy={busy} onBack={() => setPdf(null)} onConfirm={confirmPdf} />
+      {error && <p className="ps-scanner-error" role="alert">{error}</p>}
+    </section>
+  );
+
+  return (
+    <section className="ps-scanner" aria-label="PaperStack document scanner" aria-busy={busy}>
+      <header className="ps-scanner-head">
+        <div><img className="ps-scanner-wordmark" src={wordmark} alt="PaperStack" /><h3>Scan question paper</h3><p>Lay the paper flat, use good light, and keep every corner in view.</p></div>
+        <button type="button" disabled={busy} onClick={() => { stopCamera(); onClose(); }}>Close scanner</button>
+      </header>
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={addImages} />
+      <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={addImages} />
+      <div className="ps-scanner-actions">
+        {cameraState === 'off' ? (
+          <button className="ps-scanner-primary" type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => startCamera()}>Open camera</button>
+        ) : (
+          <button type="button" disabled={busy} onClick={stopCamera}>Stop camera</button>
+        )}
+        <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); galleryRef.current?.click(); }}>Import photos</button>
+        <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); cameraRef.current?.click(); }}>Device camera / file picker</button>
+      </div>
+      <div className="ps-live-camera" hidden={cameraState === 'off'}>
+        <div className="ps-camera-stage">
+          <div className="ps-live-frame">
+            <video ref={videoRef} autoPlay muted playsInline aria-label="Live camera preview"
+              onLoadedData={() => setCameraReady(Boolean(streamRef.current && videoRef.current?.videoWidth))}
+              onPlaying={() => setCameraReady(Boolean(streamRef.current && videoRef.current?.videoWidth))} />
+            {guide.corners && !busy && cameraState === 'live' && (
+              <svg className="ps-live-outline" viewBox={`0 0 ${guide.width} ${guide.height}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                <polygon points={guide.corners.map(([x,y]) => `${x*guide.width},${y*guide.height}`).join(' ')}
+                  fill="#19bca0" fillOpacity=".09" stroke={guide.stable ? '#39e8c1' : '#ffd17a'} strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+                {guide.corners.map(([x,y], i) => <circle key={i} cx={x*guide.width} cy={y*guide.height} r={Math.max(3,guide.width*.009)} fill={guide.stable ? '#39e8c1' : '#ffd17a'} stroke="white" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />)}
+              </svg>
+            )}
+          </div>
+          {cameraState === 'opening' && <div className="ps-camera-message" role="status">Waiting for camera permission…</div>}
+        </div>
+        <p className="ps-camera-hint">{busy ? 'Processing captured page…' : guide.message || 'Keep the whole paper in view. Hold steady before capturing.'}</p>
+        {cameraState === 'live' && (
+          <div className="ps-auto-row">
+            <label><input type="checkbox" checked={autoCapture} disabled={busy || !cameraReady || !!editing || (guide.unavailable && !autoCapture) || pages.length >= MAX_PAGES} onChange={event => setAutoCapture(event.target.checked)} /> Auto capture next page</label>
+            <small>Optional. Captures once when the paper is steady, then turns off.</small>
+          </div>
+        )}
+        {devices.length > 1 && cameraState === 'live' && (
+          <label className="ps-camera-select">Camera
+            <select value={activeDevice} disabled={busy} onChange={event => startCamera(event.target.value)}>
+              {!devices.some(device => device.deviceId === activeDevice) && <option value="">Current camera</option>}
+              {devices.map((device, index) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Camera ${index + 1}`}</option>)}
+            </select>
+          </label>
+        )}
+        <button className="ps-scanner-primary ps-camera-capture" type="button" disabled={busy || !!editing || cameraState !== 'live' || !cameraReady || pages.length >= MAX_PAGES} onClick={capturePage}>Capture page</button>
+      </div>
+      {error && <p className="ps-scanner-error" role="alert">{error}</p>}
+      <p role="status">{busy ? 'Processing…' : `${pages.length} / ${MAX_PAGES} pages ready`}</p>
+      {!pages.length && <p className="ps-scanner-empty">Your captured pages will appear here. You can keep capturing or import existing photographs.</p>}
+      {editing && <ScannerCrop key={editing.id} page={editing} busy={busy} onApply={applyCrop} onCancel={() => setEditingId(null)} onRestore={restoreOriginal} />}
+      <div className="ps-scanner-grid">
+        {pages.map((page, index) => (
+          <article className="ps-scanner-page" key={page.id}>
+            <PagePreview page={page} index={index} />
+            <strong>Page {index + 1}</strong>
+            <small>{page.notice}</small>
+            {page.blurry && <small className="ps-scan-warning">Possible blur — check small text and diagram labels. Retake if needed.</small>}
+            <div className="ps-scanner-page-actions">
+              <button type="button" disabled={busy || !!editing} onClick={() => { stopCamera(); setEditingId(page.id); }}>Adjust crop</button>
+              <button type="button" disabled={busy || !!editing} onClick={() => rotate(page)}>Rotate</button>
+              <button type="button" disabled={busy || !!editing || index === 0} onClick={() => move(index, -1)} aria-label={`Move page ${index + 1} earlier`}>↑</button>
+              <button type="button" disabled={busy || !!editing || index === pages.length - 1} onClick={() => move(index, 1)} aria-label={`Move page ${index + 1} later`}>↓</button>
+              <button type="button" disabled={busy || !!editing} onClick={() => setPages(old => old.filter(p => p.id !== page.id))}>Remove</button>
+            </div>
+          </article>
+        ))}
+      </div>
+      {pages.length > 1 && <div className="ps-all-filters">
+        <label>Finish for all pages <select value={finishMode} disabled={busy || !!editing} onChange={e => setFinishMode(e.target.value)}>
+          <option value="natural">Original colors</option><option value="clean">Enhanced color</option><option value="gray">Enhanced grayscale</option>
+        </select></label>
+        <button type="button" disabled={busy || !!editing} onClick={applyAll}>Apply to all</button>
+      </div>}
+      <button type="button" className="ps-scanner-primary ps-scanner-finish" disabled={busy || !!editing || !pages.length} onClick={finish}>Review final PDF</button>
+      <small>Check each page preview before continuing. Original photos stay on your device during editing. The generated PDF enters the existing upload flow; paper details and sharing authorization still need your confirmation.</small>
+    </section>
+  );
+}

@@ -57,7 +57,8 @@ router.post('/evaluate', async (req, res) => {
     const generatedMock = mockId
       ? await GeneratedMock.findOne({ mockId }).lean()
       : null;
-    const generatedById = new Map((generatedMock?.questions || []).map((item) => [String(item._id), item]));
+    const readableGenerated = await require('../services/documentAccessService').readableMockQuestions(generatedMock?.questions || []);
+    const generatedById = new Map(readableGenerated.map((item) => [String(item._id), item]));
 
     const objectIds = cleanAnswers.map(
       (item) => new mongoose.Types.ObjectId(item.questionId)

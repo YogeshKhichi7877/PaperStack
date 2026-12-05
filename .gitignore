@@ -63,3 +63,93 @@ server/coverage/
 
 # Local PaperStack patch backups
 .paperstack-backups/
+
+# Python runtime caches (document engine)
+__pycache__/
+*.py[cod]
+
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Development backups
+*.backup.js
+*.backup.py
+*.backup.css
+/scanner-*-backup*/
+
+# Old installation instructions
+/SCANNER-V*-SETUP.txt
+
+# Applied hotfix backup
+/paperstack-01.1-mongodb-dns-hotfix/
+
+# Local database inventories
+/docs/review-backlog-dry-run.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+
+
+# ========================================
+# PAPERSTACK DEVELOPMENT CLEANUP
+# ========================================
+
+# Secrets and environment configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+
+# Node dependencies
+node_modules/
+
+# Frontend build output
+/client/build/
+/client/dist/
+
+# Python environments and cache
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local document models and OCR runtime
+.cache/
+document-engine-venv/
+document-models/
+*.onnx
+*.safetensors
+*.pth
+
+# Temporary files and logs
+*.log
+*.tmp
+*.bak
+
+# Manual development backups
+*.backup.js
+*.backup.py
+*.backup.css
+/scanner-*-backup*/
+
+# Old scanner installation instructions
+/SCANNER-V1-SETUP.txt
+/SCANNER-V2-SETUP.txt
+/SCANNER-V3-SETUP.txt
+/SCANNER-V4-SETUP.txt
+/SCANNER-V5-SETUP.txt
+
+# Local verification inventories
+/docs/review-backlog-dry-run.json
+
+# Operating system files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,64 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import axios from 'axios';
+import ExtractionPaperReview from './ExtractionPaperReview';
+jest.mock('axios');
+jest.mock('./QuestionText', () => ({children}) => <div>{children}</div>);
+jest.mock('./DocumentSourcePreview', () => () => <div>Original PDF</div>);
+const paper = {_id:'p',title:'Exam',subject:'Maths',acceptedQuestions:[]};
+const first = {_id:'a',revision:1,reviewStatus:'pending',payload:{questionNumber:'1',questionText:'First full question',pageStart:1}};
+const second = {_id:'b',revision:1,reviewStatus:'pending',payload:{questionNumber:'2',questionText:'Second full question',pageStart:1}};
+const permissions={allowOriginalDisplay:true,allowQuestionPublication:true,allowDerivedPractice:true};
+beforeEach(()=>{jest.resetAllMocks();axios.get.mockResolvedValue({data:{candidates:[second,first],permissions}});});
+test('source order, targeted accept and no whole-paper reload',async()=>{
+ axios.post.mockResolvedValue({data:{candidate:{...first,revision:2,reviewStatus:'approved',publishedQuestionId:'q'}}});
+ const onChanged=jest.fn();render(<ExtractionPaperReview paper={paper} onChanged={onChanged}/>);
+ expect(await screen.findByText('First full question')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Accept & publish'}));
+ expect(await screen.findByText('Second full question')).toBeInTheDocument();
+ expect(axios.get).toHaveBeenCalledTimes(1);
+ expect(axios.post).toHaveBeenCalledWith(expect.stringContaining('/a/review'),{action:'approve',revision:1},expect.anything());
+});
+test('failed save retains edits and does not advance or publish',async()=>{
+ axios.patch.mockRejectedValue({response:{data:{error:'Revision conflict'}}});
+ render(<ExtractionPaperReview paper={paper} onChanged={jest.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Edit'}));
+ fireEvent.change(screen.getByLabelText('Full question and subparts'),{target:{value:'Corrected (i) and (ii)'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+ expect(await screen.findByRole('alert')).toHaveTextContent('Revision conflict');
+ expect(screen.getByLabelText('Full question and subparts')).toHaveValue('Corrected (i) and (ii)');
+ expect(axios.post).not.toHaveBeenCalled();
+});
+test('add a complete question as draft, then reject only that draft',async()=>{
+ const added={_id:'c',revision:1,reviewStatus:'pending',payload:{questionNumber:'3',questionText:'(i) One (ii) Two'}};
+ axios.post.mockResolvedValueOnce({data:{candidates:[added]}}).mockResolvedValueOnce({data:{candidate:{...added,revision:2,reviewStatus:'rejected'}}});
+ render(<ExtractionPaperReview paper={paper} onChanged={jest.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Add question'}));
+ fireEvent.change(screen.getByLabelText('Question number'),{target:{value:'3'}});
+ fireEvent.change(screen.getByLabelText('Full question and subparts'),{target:{value:added.payload.questionText}});
+ fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+ await waitFor(()=>expect(screen.getByTestId('active-draft')).toHaveTextContent(added.payload.questionText));
+ fireEvent.click(screen.getByRole('button',{name:'Delete draft'}));
+ await waitFor(()=>expect(axios.post).toHaveBeenCalledTimes(2));
+ expect(axios.post.mock.calls[1][1]).toEqual({action:'reject',revision:1});
+});
+test('failed accept leaves current draft and permits retry',async()=>{
+ axios.post.mockRejectedValue({response:{data:{error:'Publish failed'}}});
+ render(<ExtractionPaperReview paper={paper} onChanged={jest.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Accept & publish'}));
+ expect(await screen.findByRole('alert')).toHaveTextContent('Publish failed');
+ expect(screen.getByText('First full question')).toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Accept & publish'})).toBeEnabled();
+});
+test('duplicate publication shows existing text and only rejects the pending draft on explicit action',async()=>{
+ axios.post.mockRejectedValueOnce({response:{data:{code:'QUESTION_ALREADY_EXISTS',error:'Already exists',existingQuestion:{_id:'published',questionNumber:'1',questionText:'Existing published text',status:'reviewed'}}}}).mockResolvedValueOnce({data:{candidate:{...first,revision:2,reviewStatus:'rejected'}}});
+ render(<ExtractionPaperReview paper={paper} onChanged={jest.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Accept & publish'}));
+ expect(await screen.findByText('Existing published text')).toBeInTheDocument();
+ expect(screen.getByText('First full question')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Keep existing question · remove duplicate draft'}));
+ expect(await screen.findByText('Second full question')).toBeInTheDocument();
+ expect(axios.post.mock.calls[1][0]).toContain('/a/review');
+ expect(axios.post.mock.calls[1][1]).toEqual({action:'reject',revision:1});
+ expect(axios.patch).not.toHaveBeenCalled();
+});

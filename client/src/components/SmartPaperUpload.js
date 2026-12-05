@@ -1,6 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { lazy, Suspense, useRef, useState } from 'react';
 import './SmartPaperUpload.css';
+import './scanner/documentScanner.css';
 import PaperStackLoader from './PaperStackLoader';
+
+const DocumentScanner = lazy(() => import('./scanner/DocumentScanner'));
 
 function confidenceLabel(value) {
   const score = Number(value || 0);
@@ -19,9 +22,10 @@ export default function SmartPaperUpload({
 }) {
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const selectFile = (selected) => {
-    if (selected) onFileSelected(selected);
+    if (selected) return onFileSelected(selected);
   };
 
   return (
@@ -30,20 +34,24 @@ export default function SmartPaperUpload({
         className={`smart-upload-dropzone ${dragging ? 'is-dragging' : ''} ${file ? 'has-file' : ''}`}
         onDragOver={(event) => {
           event.preventDefault();
-          setDragging(true);
+          if (!scannerOpen) setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={(event) => {
           event.preventDefault();
           setDragging(false);
-          selectFile(event.dataTransfer.files?.[0]);
+          if (!scannerOpen) selectFile(event.dataTransfer.files?.[0]);
         }}
       >
         <input
           ref={inputRef}
           type="file"
           accept="application/pdf,.pdf"
-          onChange={(event) => selectFile(event.target.files?.[0])}
+          onChange={(event) => {
+            const selected = event.target.files?.[0];
+            event.target.value = '';
+            selectFile(selected);
+          }}
           hidden
         />
 
@@ -57,10 +65,28 @@ export default function SmartPaperUpload({
           </span>
           {!file && <small>PaperStack will detect subject, code, branch, semester, year and exam type.</small>}
         </div>
-        <button type="button" onClick={() => inputRef.current?.click()}>
+        <button type="button" disabled={scannerOpen} onClick={() => inputRef.current?.click()}>
           {file ? 'Change PDF' : 'Choose PDF'}
         </button>
       </div>
+
+      {!scannerOpen ? (
+        <div className="smart-upload-scan-actions">
+          <button className="smart-upload-scan-trigger" type="button" disabled={analyzing} onClick={() => setScannerOpen(true)}>
+            Scan paper / import photos
+          </button>
+        </div>
+      ) : (
+        <Suspense fallback={<p role="status">Opening scanner…</p>}>
+          <DocumentScanner
+            onClose={() => setScannerOpen(false)}
+            onComplete={(pdf) => {
+              setScannerOpen(false);
+              return selectFile(pdf);
+            }}
+          />
+        </Suspense>
+      )}
 
       {analyzing && (
         <div className="smart-analysis-card is-loading">
@@ -83,7 +109,6 @@ export default function SmartPaperUpload({
               {analysis.ai?.used ? 'Rules + free AI' : 'Local rules'}
             </span>
           </div>
-
           <div className="smart-analysis-grid">
             <div><span>Subject</span><b>{analysis.metadata?.subjectName || 'Review'}</b></div>
             <div><span>Code</span><b>{analysis.metadata?.subjectCode || 'Review'}</b></div>
@@ -92,17 +117,15 @@ export default function SmartPaperUpload({
             <div><span>Year</span><b>{analysis.metadata?.year || 'Review'}</b></div>
             <div><span>Exam</span><b>{analysis.metadata?.examType || 'Review'}</b></div>
           </div>
-
           {analysis.warnings?.length > 0 && (
             <div className="smart-analysis-warning">
               <strong>Please review these fields</strong>
               <ul>{analysis.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
             </div>
           )}
-
           <div className="smart-analysis-footer">
             <span>Everything detected below remains editable before submission.</span>
-            <button type="button" onClick={onAnalyzeAgain}>Analyze again</button>
+            <button type="button" disabled={scannerOpen} onClick={onAnalyzeAgain}>Analyze again</button>
           </div>
         </div>
       )}
@@ -113,7 +136,7 @@ export default function SmartPaperUpload({
             <strong>Automatic detection could not complete.</strong>
             <p>{analysisError} The editable form is available below, so you can finish manually.</p>
           </div>
-          {file && <button type="button" onClick={onAnalyzeAgain}>Retry detection</button>}
+          {file && <button type="button" disabled={scannerOpen} onClick={onAnalyzeAgain}>Retry detection</button>}
         </div>
       )}
     </div>

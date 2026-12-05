@@ -130,7 +130,7 @@ router.get('/subject/:subjectCode', async (req, res) => {
     })
       .sort({ year: -1, sequence: 1 })
       .limit(1500)
-      .select('_id paperId questionNumber questionLabel questionText marks questionType difficulty unit primaryTopic topics sourceLocation subjectKey subject subjectCode shortCode branch semester examType year extraction status')
+      .select('_id paperId questionNumber questionLabel questionText figure marks questionType difficulty unit primaryTopic topics sourceLocation subjectKey subject subjectCode shortCode branch semester examType year extraction status')
       .populate(
         'paperId',
         '_id title filePath'

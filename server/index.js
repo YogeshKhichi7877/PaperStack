@@ -15,6 +15,7 @@ const { OAuth2Client } = require('google-auth-library');
 const { applyVerifiedGoogleIdentity } = require('./utils/googleAccount');
 const nodemailer = require('nodemailer');
 const axios = require('axios');
+const createFeatureInterestRouter = require('./routes/featureInterestRoutes');
 require('dotenv').config();
 const { initialProcessingFields, startSavedPaperProcessing, startPaperProcessingRecovery } = require('./services/paperProcessingQueue');
 mongoose.set('bufferCommands', false);
@@ -87,7 +88,7 @@ const { createLearningRoutes } = require('./routes/learningRoutes');
 const { createPrivateStudyResourceRoutes } = require('./routes/privateStudyResourceRoutes');
 const academicIdentityRoutes = require('./routes/academicIdentityRoutes');
 const { startPrivateStudyResourceRecovery } = require('./services/privateStudyResourceService');
-const { OFFICIAL_BRANCHES, normalizeBranch, normalizeBranchList } = require('./utils/branches');
+const { PAPER_BRANCHES, OFFICIAL_BRANCHES, normalizeBranch, normalizeBranchList } = require('./utils/branches');
 const { incrementResourceStatForPaper } = require('./services/resourceService');
 const { connectDatabase, requireDatabase } = require('./services/databaseConnection');
 const SavedItem = require('./models/SavedItem');
@@ -303,6 +304,8 @@ app.use(cors({
     'http://localhost:5173',
     'http://localhost:5000',
     'https://paperstack-backend-7oeo.onrender.com',
+    'https://www.paperstack.co.in' ,
+    'https://paperstack.co.in'
   ],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-User-Authorization', 'X-Presence-Admin'],
@@ -324,6 +327,7 @@ const presenceService = createPresenceService({ secret: JWT_SECRET, Snapshot: Pr
 // Heartbeats use their own limiter and Redis; a database outage must not queue Mongo work.
 app.use('/api', createPresenceRouter({ authenticate, authenticateAdmin, service: presenceService }));
 presenceService.startSnapshots();
+app.use('/api/feature-interest', createFeatureInterestRouter({ authenticate }));
 app.use('/api/', generalApiLimiter);
 const studentAiPaths = [
   '/api/ask-paperstack/query',
@@ -350,6 +354,7 @@ app.use('/api', requireDatabase(mongoose.connection));
 app.use('/api/archive-completion', archiveCompletionRoutes);
 app.use('/api/questions', questionRoutes);
 app.use('/api/admin/question-extraction', createQuestionExtractionRouter({ authenticateAdmin }));
+app.use('/api/admin/question-candidates', require('./routes/questionCandidateRoutes')({ authenticateAdmin }));
 app.use('/api/question-browser', questionBrowserRoutes);
 app.use('/api/pyq-intelligence', pyqIntelligenceRoutes);
 app.use('/api/important-topics', importantTopicsRoutes);
@@ -951,7 +956,7 @@ function adminUploadCenterFields(req, res, next) {
   });
 }
 
-const ADMIN_UPLOAD_BRANCHES = OFFICIAL_BRANCHES;
+const ADMIN_UPLOAD_BRANCHES = PAPER_BRANCHES;
 const ADMIN_UPLOAD_EXAM_TYPES = ['Mid-Sem', 'End-Sem'];
 
 function isUploadedPdf(file) {
@@ -1898,6 +1903,9 @@ app.get('/api/contributions/mine', authenticate, async (req, res) => {
 
 app.post('/api/contributions', authenticate, adminUploadFields, async (req, res) => {
   try {
+    let documentAuthorization;
+    try { documentAuthorization = require('./services/automaticDocumentPermissions').uploadAuthorization(req.body, req.user._id || req.user.id); }
+    catch (error) { return res.status(400).json({error:error.message}); }
     const existingSubjects = await Paper.distinct('subject');
     const file = req.files?.file?.[0];
     if (!file) return res.status(400).json({ error: 'Paper PDF file is required' });
@@ -1932,6 +1940,7 @@ app.post('/api/contributions', authenticate, adminUploadFields, async (req, res)
     }
 
     const contribution = await new Contribution({
+      documentAuthorization,
       contributorUserId: req.user._id,
       contributorName: req.user.username,
       contributorEmail: req.user.email || `${req.user.username}@iiitsurat.ac.in`,
@@ -2024,7 +2033,8 @@ app.patch('/api/admin/contributions/:id/approve', authenticateAdmin, async (req,
       return res.status(409).json({ error: 'This paper already exists in the main archive.' });
     }
 
-    const paper = await new Paper({
+    const approvedPaper = new Paper({
+      documentAuthorization: contribution.documentAuthorization,
       title,
       subject,
       normalizedSubject: subject.toLowerCase(),
@@ -2047,7 +2057,9 @@ app.patch('/api/admin/contributions/:id/approve', authenticateAdmin, async (req,
       uploadMode: 'contribution',
       ...initialProcessingFields(),
       approvedAt: new Date()
-    }).save();
+    });
+    require('./services/automaticDocumentPermissions').establishPermissions(approvedPaper, req.admin._id || req.admin.username || 'admin');
+    const paper = await approvedPaper.save();
 
     contribution.status = 'approved';
     contribution.approvedAt = new Date();

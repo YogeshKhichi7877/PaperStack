@@ -2,10 +2,14 @@
 // or reconstruct individual answers: a main question owns its entire source span.
 const PAGE_BREAK = '[[PAPERSTACK_PAGE_BREAK]]';
 const sectionOf = (line) => {
-  const match = line.match(/^(?:section|part)\s*[-–—:]?\s*([A-Z0-9]+)(?:\s*[-–—:].*)?$/i);
+  const match = line.match(/^(?:section|part)\s*[-–—:]?\s*([A-Z0-9]+)(?:\s*(?:\([^)]*\)|\[[^\]]*\]))?(?:\s*[-–—:].*)?$/i);
   return match ? `Section ${match[1].toUpperCase()}` : '';
 };
 function mainMarker(line) {
+  // OCR can lose punctuation in a table's question-number cell. Keep its
+  // observed number (even if suspicious), never invent a corrected Q-number.
+  const tableStem = line.match(/^(\d{1,3})\s+(Answer the following (?:questions|parts)\b.*)$/i);
+  if (tableStem) return { number: tableStem[1], explicit: false, parts: [], rest: tableStem[2], strength: 50, uncertain: true };
   const match = line.match(/^(Q(?:uestion)?\s*[.\-–—:]?\s*)?(\d{1,3})\s*[.:]?\s*((?:\(\s*(?:[a-z]|[ivxlcdm]{1,6}|\d{1,2})\s*\))*)\s*([.:)–—-]*)\s*(.*)$/i);
   if (match && (match[1] || match[3] || match[4] || /^\d+[.:]/.test(line)) && (match[1] || match[3] || !/^\d+\.\d/.test(line))) {
     return { number: match[2], explicit: Boolean(match[1]), parts: [...match[3].matchAll(/\(\s*([^()]+?)\s*\)/g)].map(m => m[1].toLowerCase()),
@@ -46,17 +50,20 @@ function scanQuestionBlocks(rawText) {
       continue;
     }
     if (!line) continue;
-    if (/^(?:instructions?|notes?)\s*:/i.test(line) && !current) {
+    if (/^(?:instructions?(?:\s+to\s+candidates)?|notes?)\s*(?::|$)/i.test(line) && !current) {
       instructionMode = true;
       instructions += `${instructions ? '\n' : ''}${line}`;
       continue;
     }
     if (/^page\s*\d+(?:\s*(?:of|\/)\s*\d+)?$|^--\s*\d+\s*of\s*\d+\s*--$|^end of (?:paper|question paper)$/i.test(line)) continue;
     const nextSection = sectionOf(line);
-    if (nextSection) { flush(); section = nextSection; instructions = ''; pendingOr = false; continue; }
+    if (nextSection) { flush(); section = nextSection; instructions = ''; instructionMode = false; pendingOr = false; continue; }
     if (/^scanned (?:with|by)\b|^[*\s]*(?:all the best|best of luck)[*!\s]*$/i.test(line)) continue;
     if (/^(?:.*\b(?:institute|university)\b.*|(?:subject|course|time|maximum marks|total marks)\s*:.*)$/i.test(line) && counts.get(line) > 1) continue;
     const instructionText = line.replace(/^\d+[.)]\s*/, '');
+    if (!current && instructionMode && /^section\b.*\b(?:compulsory|answer|attempt)\b/i.test(instructionText)) {
+      instructions += `\n${instructionText}`; continue;
+    }
     if (!current && (instructionMode || !/^\d+[.)]/.test(line)) && /^(?:attempt|answer)\s+(?:any|all|only)\b|^(?:each question|all questions|assume suitable|draw suitable diagrams|mention the question|the distribution of marks)/i.test(instructionText)) {
       instructions += `${instructions ? '\n' : ''}${instructionText}`;
       instructionMode = true;
@@ -86,7 +93,7 @@ function scanQuestionBlocks(rawText) {
       instructionMode = false;
       current = { number: marker.number, section, instructions, choiceGroup, strength: marker.strength,
         lines: [], sourceLines: [], pageStart: page, pageEnd: page, charStart: location, charEnd: offset,
-        activeLetter: '', parts: [], ambiguous: false, internalChoice: false };
+        activeLetter: '', parts: [], ambiguous: Boolean(marker.uncertain), internalChoice: false };
     }
     if (!current) continue;
     if (pendingOr) { append('OR', 'OR'); current.internalChoice = true; pendingOr = false; }

@@ -8,7 +8,7 @@ export async function analyzeContributionPdf(file) {
 
   const response = await axios.post(`${API_URL}/api/contributions/analyze`, data, {
     headers: authHeader(),
-    timeout: 45000,
+    timeout: 120000,
   });
 
   return response.data?.analysis || null;
