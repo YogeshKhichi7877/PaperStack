@@ -12,7 +12,7 @@ const REQUIRED_FIELDS = [
   'examType'
 ];
 
-async function withOcrTimeout(task, timeoutMs = 180000) {
+async function withOcrTimeout(task, timeoutMs = 300000) {
   let timer;
 
   try {

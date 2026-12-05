@@ -155,3 +155,22 @@ test('does not detect ECE inside unrelated words', () => {
 
   assert.equal(result.value, 'CSE');
 });
+
+
+test('detects spaced EC502 course code', () => {
+  const result = detectSubject(
+    'PaperStack-scan.pdf',
+    'Course Code EC 502'
+  );
+
+  assert.equal(result.subject?.code, 'EC502');
+});
+
+test('detects Nanoscale Device Engineering', () => {
+  const result = detectSubject(
+    'PaperStack-scan.pdf',
+    'Course Code EC-502 Course Title Nanoscale Device Engineering'
+  );
+
+  assert.equal(result.subject?.code, 'EC502');
+});

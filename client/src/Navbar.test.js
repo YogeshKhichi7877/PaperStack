@@ -1,6 +1,24 @@
 import { render, screen, within } from '@testing-library/react';
 import { Navbar } from './App';
 
+jest.mock('./services/featureInterestApi', () => ({
+  getFeatureInterestStatus: async () => ({
+    liked: true
+  }),
+
+  likeFeature: async () => ({
+    success: true,
+    liked: true
+  }),
+
+  getFeatureInterestAdminSummary: async () => ({}),
+
+  getFeatureInterestUsers: async () => ({}),
+
+  registerScannerVisit: async () => ({
+    shouldShow: false
+  })
+}));
 jest.mock('react-router-dom', () => ({
   MemoryRouter: ({ children }) => <div>{children}</div>,
   BrowserRouter: ({ children }) => <div>{children}</div>,

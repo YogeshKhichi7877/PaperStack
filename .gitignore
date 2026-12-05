@@ -153,3 +153,8 @@ document-models/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+
+# Generated browser OCR runtime assets
+/client/public/ocr/ort-*/
+/client/public/ocr/pdf.worker.min.mjs

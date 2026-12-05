@@ -49,6 +49,30 @@ function containsPhrase(source, phrase) {
   return ` ${normalizeSource(source)} `.includes(` ${normalizedPhrase} `);
 }
 
+function containsCourseCode(source, code) {
+  const compact = String(code || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+  if (!compact) return false;
+
+  const match = compact.match(/^([a-z]+)(\d+)([a-z]*)$/);
+
+  if (!match) {
+    return containsToken(source, compact);
+  }
+
+  const pattern =
+    match[1] +
+    '[\\s_-]*' +
+    match[2] +
+    (match[3] ? '[\\s_-]*' + match[3] : '');
+
+  return new RegExp(
+    `(?:^|[^a-z0-9])${pattern}(?:$|[^a-z0-9])`,
+    'i'
+  ).test(String(source || ''));
+}
 function subjectScore(candidate, fileNameSource, textSource) {
   const code = String(candidate.code || '').toLowerCase();
   const shortCode = String(candidate.shortCode || '').toLowerCase();
@@ -60,12 +84,12 @@ function subjectScore(candidate, fileNameSource, textSource) {
   let score = 0;
   let reason = '';
 
-  if (code && containsToken(fileNameSource, code)) {
+  if (code && containsCourseCode(fileNameSource, code)) {
     score = Math.max(score, 100);
     reason = 'subject code in filename';
   }
   if (shortCode && containsToken(fileNameSource, shortCode)) {
-    score = Math.max(score, 96);
+    score = Math.max(score, 98);
     reason = reason || 'subject short code in filename';
   }
   if (aliases.some((alias) => containsPhrase(fileNameSource, alias))) {
@@ -73,8 +97,8 @@ function subjectScore(candidate, fileNameSource, textSource) {
     reason = reason || 'subject name in filename';
   }
 
-  if (code && containsToken(textSource, code)) {
-    score = Math.max(score, 92);
+  if (code && containsCourseCode(textSource, code)) {
+    score = Math.max(score, 98);
     reason = reason || 'subject code in PDF';
   }
   if (shortCode && shortCode.length >= 2 && containsToken(textSource, shortCode)) {
@@ -89,29 +113,55 @@ function subjectScore(candidate, fileNameSource, textSource) {
   return { score, reason };
 }
 
+
 function detectSubject(fileName, text) {
-  const fileNameSource = normalizeSource(String(fileName || '').replace(/\.pdf$/i, ' '));
+  const fileNameSource = normalizeSource(
+    String(fileName || '').replace(/\.pdf$/i, ' ')
+  );
+
   const textSource = normalizeSource(text);
+
   const ranked = FLAT_SUBJECT_CATALOG
-    .map((candidate) => ({ candidate, ...subjectScore(candidate, fileNameSource, textSource) }))
-    .filter((item) => item.score > 0)
+    .map(candidate => ({
+      candidate,
+      ...subjectScore(candidate, fileNameSource, textSource)
+    }))
+    .filter(item => item.score > 0)
     .sort((a, b) => b.score - a.score);
 
   if (!ranked.length) {
-    return { subject: null, confidence: 0, reason: 'subject not confidently detected' };
+    return {
+      subject: null,
+      confidence: 0,
+      reason: 'Subject not confidently detected'
+    };
   }
 
   const best = ranked[0];
   const second = ranked[1];
+
   let confidence = best.score;
-  if (second && best.score - second.score < 5) confidence -= 18;
+
+  if (second && best.score - second.score < 5) {
+    confidence -= 18;
+  }
+
+  // Reject ambiguous or low-confidence matches.
+  if (confidence < 70) {
+    return {
+      subject: null,
+      confidence: 0,
+      reason: 'Subject match is uncertain. Manual confirmation required.'
+    };
+  }
 
   return {
     subject: best.candidate,
     confidence: clamp(confidence),
-    reason: best.reason,
+    reason: best.reason
   };
 }
+
 
 function detectExamType(source) {
   const text = String(source || '').toLowerCase().replace(/[_-]+/g, ' ');

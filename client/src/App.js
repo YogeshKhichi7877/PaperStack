@@ -1601,38 +1601,7 @@ function ContributePageNew({ user, setUser, isAdmin, setIsAdmin, toast }) {
     setAnalysisError('');
     setPaperAnalysis(null);
     try {
-      // TEMPORARY LOCAL BROWSER OCR TEST
-if (process.env.NODE_ENV === 'development') {
-  try {
-    const { extractBrowserMetadata } =
-      await import('./services/browserOcrService');
 
-    const browserResult = await extractBrowserMetadata(
-      selectedFile,
-      {
-        mode: 'header',
-        onProgress: (message) => {
-          console.log('[Browser OCR]', message);
-        }
-      }
-    );
-
-    console.log('[Browser OCR] Test result:', {
-      engine: browserResult.engine,
-      mode: browserResult.mode,
-      pagesRead: browserResult.pagesRead,
-      recognizedLines: browserResult.recognizedLines,
-      runtime: browserResult.runtime,
-      timings: browserResult.timings
-    });
-
-  } catch (ocrError) {
-    console.warn(
-      '[Browser OCR] Test failed:',
-      ocrError.message
-    );
-  }
-}
       const analysis = await analyzeContributionPdf(selectedFile);
       setPaperAnalysis(analysis);
       applyDetectedMetadata(analysis);

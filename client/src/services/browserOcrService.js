@@ -54,12 +54,16 @@ async function initializeOCR(onProgress) {
         textRecognitionBatchSize: 1,
 
         ortOptions: {
+   backend: "auto",
 
-            backend: "auto",
+    wasmPaths: new URL(
+        `${process.env.PUBLIC_URL || ""}/ocr/ort-1.24.3/`,
+        window.location.origin
+    ).href,
 
-            numThreads: 1,
+    numThreads: 1,
 
-            simd: true
+    simd: true
         }
     });
 
