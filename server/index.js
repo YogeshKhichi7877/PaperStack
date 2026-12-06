@@ -327,7 +327,13 @@ const presenceService = createPresenceService({ secret: JWT_SECRET, Snapshot: Pr
 // Heartbeats use their own limiter and Redis; a database outage must not queue Mongo work.
 app.use('/api', createPresenceRouter({ authenticate, authenticateAdmin, service: presenceService }));
 presenceService.startSnapshots();
-app.use('/api/feature-interest', createFeatureInterestRouter({ authenticate }));
+app.use(
+  '/api/feature-interest',
+  createFeatureInterestRouter({
+    authenticate,
+    authenticateAdmin
+  })
+);
 app.use('/api/', generalApiLimiter);
 const studentAiPaths = [
   '/api/ask-paperstack/query',

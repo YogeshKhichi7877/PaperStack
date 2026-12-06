@@ -16,16 +16,17 @@ function getActorId(req) {
   return req.user?._id || req.user?.id || null;
 }
 
-function requireAdmin(req, res, next) {
-  if (!req.user || req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-  next();
-}
-
-module.exports = function createFeatureInterestRouter({ authenticate }) {
-  if (typeof authenticate !== 'function') {
-    throw new Error('featureInterestRoutes requires authenticate middleware');
+module.exports = function createFeatureInterestRouter({
+  authenticate,
+  authenticateAdmin
+}) {
+  if (
+    typeof authenticate !== 'function' ||
+    typeof authenticateAdmin !== 'function'
+  ) {
+    throw new Error(
+      'featureInterestRoutes requires student and admin authentication middleware'
+    );
   }
 
   const router = express.Router();
@@ -108,7 +109,7 @@ module.exports = function createFeatureInterestRouter({ authenticate }) {
   });
 
   // admin summary
-  router.get('/admin/summary', authenticate, requireAdmin, async (req, res) => {
+  router.get('/admin/summary', authenticateAdmin, async (req, res) => {
     try {
       const rows = await FeatureInterest.aggregate([
         {
@@ -137,7 +138,7 @@ module.exports = function createFeatureInterestRouter({ authenticate }) {
   });
 
   // admin list of users for a feature
-  router.get('/admin/:featureKey/users', authenticate, requireAdmin, async (req, res) => {
+  router.get('/admin/:featureKey/users', authenticateAdmin, async (req, res) => {
     try {
       const feature = getFeature(req.params.featureKey);
       if (!feature) return res.status(404).json({ error: 'Feature not found' });
