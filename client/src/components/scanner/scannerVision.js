@@ -1,7 +1,7 @@
 // Same-origin, lazy-loaded OpenCV. No photo is sent to a third party.
 let loading;
 export function getVision() {
-  if (window.cv?.Mat) return Promise.resolve({ cv: window.cv });
+  if (window.cv?.Mat && window.cv.warpPerspective) return Promise.resolve({ cv: window.cv });
   if (loading) return loading;
   loading = new Promise((resolve, reject) => {
     let timer, poll, script, settled = false;
@@ -20,7 +20,7 @@ export function getVision() {
         cv.then(value => { if (value?.Mat) finish(null, value); }, () => finish(new Error('OpenCV could not initialize.')));
       }
     };
-    timer = setTimeout(() => finish(new Error('Smart crop unavailable. Check the local OpenCV installation.')), 20000);
+    timer = setTimeout(() => finish(new Error('Smart crop unavailable. Check the local OpenCV installation.')), 45000);
     poll = setInterval(check, 100);
     if (!window.cv) {
       script = document.createElement('script');
@@ -118,12 +118,12 @@ export function detectPaperCanvas(cv, canvas) {
     cv.Canny(blur,edges,45,135);
     kernel=cv.Mat.ones(7,7,cv.CV_8U);
     let best=null;
-    function scan(input, strategy, useHull) {
+    function scan(input, strategy, useHull, retrieval = cv.RETR_EXTERNAL) {
       let contours,hierarchy;
       try {
         cv.morphologyEx(input,input,cv.MORPH_CLOSE,kernel);
         contours=new cv.MatVector();hierarchy=new cv.Mat();
-        cv.findContours(input,contours,hierarchy,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE);
+        cv.findContours(input,contours,hierarchy,retrieval,cv.CHAIN_APPROX_SIMPLE);
         // Bound the number of expensive approximations even on noisy photos.
         const candidates=[];
         for(let i=0;i<contours.size();i++) {let c;try{c=contours.get(i);const a=cv.contourArea(c)/frameArea;if(a>=.10&&a<=.96)candidates.push([i,a]);}finally{dispose(c);}}
@@ -155,6 +155,10 @@ export function detectPaperCanvas(cv, canvas) {
       }finally{dispose(contours,hierarchy);}
     }
     scan(edges,'edges',false);
+    if(!best?.reliable){
+      cv.Canny(blur,edges,20,65);
+      scan(edges,'weak',true,cv.RETR_LIST);
+    }
     if(!best?.reliable){
       cv.equalizeHist(blur,normalized);
       cv.Canny(normalized,edges,30,95);

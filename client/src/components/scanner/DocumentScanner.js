@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ScannerCrop from './ScannerCrop';
 import wordmark from './paperstack-wordmark.png';
 import { makePdf } from './scannerPdf';
@@ -78,6 +79,7 @@ export default function DocumentScanner({ onComplete, onClose }) {
   const [devices, setDevices] = useState([]);
   const [activeDevice, setActiveDevice] = useState('');
   const videoRef = useRef(null);
+  const cameraDialogRef = useRef(null);
   const streamRef = useRef(null);
   const cameraSession = useRef(0);
   const cameraRef = useRef(null);
@@ -119,7 +121,7 @@ export default function DocumentScanner({ onComplete, onClose }) {
     };
   }, []);
 
-  function stopCamera() {
+  const stopCamera = useCallback(() => {
     cameraSession.current += 1;
     streamRef.current?.getTracks().forEach(track => track.stop());
     streamRef.current = null;
@@ -127,7 +129,27 @@ export default function DocumentScanner({ onComplete, onClose }) {
     setCameraReady(false);
     setAutoCapture(false);
     setCameraState('off');
-  }
+  }, []);
+
+  // Keep the video mounted while opening the camera. The portal avoids
+  // clipping by the contribution page's layout and stacking contexts.
+  const cameraOpen = cameraState !== 'off';
+  useEffect(() => {
+    if (!cameraOpen) return undefined;
+    const oldOverflow = document.body.style.overflow;
+    const oldFocus = document.activeElement;
+    document.body.style.overflow = 'hidden';
+    cameraDialogRef.current?.focus();
+    const onKey = event => {
+      if (event.key === 'Escape' && !lock.current) stopCamera();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = oldOverflow;
+      document.removeEventListener('keydown', onKey);
+      if (oldFocus?.isConnected) oldFocus.focus();
+    };
+  }, [cameraOpen, stopCamera]);
 
   async function startCamera(deviceId) {
     if (lock.current || pages.length >= MAX_PAGES) return;
@@ -190,8 +212,7 @@ export default function DocumentScanner({ onComplete, onClose }) {
 
   function capturePage() {
     if (lock.current || !cameraReady || editing || pages.length >= MAX_PAGES) return;
-    // One shot per explicit arming; never keep scanning the same sheet.
-    setAutoCapture(false);
+    // Keep auto mode selected after a successful capture.
     run(async () => {
       const video = videoRef.current;
       if (!streamRef.current?.getVideoTracks().some(track => track.readyState === 'live') ||
@@ -213,6 +234,7 @@ export default function DocumentScanner({ onComplete, onClose }) {
         if (!alive.current) return;
         const page = await smartPage(blob);
         if (!alive.current) return;
+        guide.markCaptured();
         setPages(old => old.length < MAX_PAGES ? [...old, page] : old);
         if (pages.length + 1 >= MAX_PAGES) stopCamera();
       } finally {
@@ -364,7 +386,14 @@ export default function DocumentScanner({ onComplete, onClose }) {
         <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); galleryRef.current?.click(); }}>Import photos</button>
         <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); cameraRef.current?.click(); }}>Device camera / file picker</button>
       </div>
-      <div className="ps-live-camera" hidden={cameraState === 'off'}>
+      {createPortal(
+      <div ref={cameraDialogRef} className="ps-live-camera ps-camera-fullscreen" hidden={!cameraOpen}
+        role="dialog" aria-modal={cameraOpen ? true : undefined} aria-label="PaperStack camera" tabIndex={-1}>
+        <header className="ps-camera-topbar">
+          <button type="button" disabled={busy} onClick={stopCamera} aria-label="Close camera">Close</button>
+          <strong>PaperStack Scan</strong>
+          <span aria-live="polite">{pages.length}/{MAX_PAGES} pages</span>
+        </header>
         <div className="ps-camera-stage">
           <div className="ps-live-frame">
             <video ref={videoRef} autoPlay muted playsInline aria-label="Live camera preview"
@@ -383,8 +412,9 @@ export default function DocumentScanner({ onComplete, onClose }) {
         <p className="ps-camera-hint">{busy ? 'Processing captured page…' : guide.message || 'Keep the whole paper in view. Hold steady before capturing.'}</p>
         {cameraState === 'live' && (
           <div className="ps-auto-row">
-            <label><input type="checkbox" checked={autoCapture} disabled={busy || !cameraReady || !!editing || (guide.unavailable && !autoCapture) || pages.length >= MAX_PAGES} onChange={event => setAutoCapture(event.target.checked)} /> Auto capture next page</label>
-            <small>Optional. Captures once when the paper is steady, then turns off.</small>
+            <label><input type="checkbox" checked={autoCapture} disabled={busy || !cameraReady || !!editing || (guide.unavailable && !autoCapture) || pages.length >= MAX_PAGES} onChange={event => { if (event.target.checked) guide.armNext(); setAutoCapture(event.target.checked); }} /> Auto capture</label>
+            <small>Move to the next sheet after capture. Manual capture is always available.</small>
+            {autoCapture && guide.waitingForNext && <button type="button" disabled={busy} onClick={guide.armNext}>Arm next page</button>}
           </div>
         )}
         {devices.length > 1 && cameraState === 'live' && (
@@ -395,8 +425,15 @@ export default function DocumentScanner({ onComplete, onClose }) {
             </select>
           </label>
         )}
-        <button className="ps-scanner-primary ps-camera-capture" type="button" disabled={busy || !!editing || cameraState !== 'live' || !cameraReady || pages.length >= MAX_PAGES} onClick={capturePage}>Capture page</button>
-      </div>
+        {error && cameraOpen && <p className="ps-camera-error" role="alert">{error}</p>}
+        <div className="ps-camera-bottom">
+          <div className="ps-camera-thumbnail">
+            {pages.length > 0 ? <PagePreview page={pages[pages.length - 1]} index={pages.length - 1} /> : <span>No pages</span>}
+          </div>
+          <button className="ps-camera-shutter" type="button" aria-label="Capture page" disabled={busy || !!editing || cameraState !== 'live' || !cameraReady || pages.length >= MAX_PAGES} onClick={capturePage}><span /></button>
+          <button type="button" className="ps-camera-done" disabled={busy || !pages.length} onClick={stopCamera}>Done</button>
+        </div>
+      </div>, document.body)}
       {error && <p className="ps-scanner-error" role="alert">{error}</p>}
       <p role="status">{busy ? 'Processing…' : `${pages.length} / ${MAX_PAGES} pages ready`}</p>
       {!pages.length && <p className="ps-scanner-empty">Your captured pages will appear here. You can keep capturing or import existing photographs.</p>}

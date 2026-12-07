@@ -1,6 +1,6 @@
 import {pageLayout, FOOTER} from './scannerPdf';
 import {edgeSupport, reliableBorder, validCorners} from './scannerVision';
-import {nextSteady} from './useLivePaperGuide';
+import {nextSteady,advancePageGate} from './useLivePaperGuide';
 const corners=[[.2,.2],[.8,.2],[.8,.8],[.2,.8]], frame=Array(576).fill(100);
 for(const [w,h] of [[1600,2400],[2400,1600],[100,100],[10,5000],[5000,10]]){
   test(`page ${w}x${h} keeps content inside margins and away from footer`,()=>{
@@ -30,3 +30,28 @@ test('scene change resets',()=>expect(nextSteady(initial(),corners,false,400,Arr
 test('large gap resets',()=>expect(nextSteady(initial(),corners,false,1300,frame).count).toBe(1));
 test('slow drift resets',()=>{const s=nextSteady(initial(),corners.map(([x,y])=>[x+.015,y]),false,400,frame);expect(nextSteady(s,corners.map(([x,y])=>[x+.03,y]),false,800,frame).count).toBe(1);});
 test('backwards clock resets',()=>expect(nextSteady(nextSteady(null,corners,false,400,frame),corners,false,0,frame).count).toBe(1));
+
+// Mobile scanner: preserve original safety checks and cover the re-arm latch.
+test('mobile guide can tolerate a slower sampled frame without skipping the hold',()=>{
+  let s=nextSteady(null,corners,false,0,frame,2200);
+  s=nextSteady(s,corners,false,1300,frame,2200);
+  expect(s.count).toBe(2);expect(s.stable).toBe(false);
+  s=nextSteady(s,corners,false,1700,frame,2200);
+  expect(s.stable).toBe(false);
+  expect(nextSteady(s,corners,false,2100,frame,2200).stable).toBe(true);
+});
+test('same visible page cannot repeatedly auto-capture',()=>{
+  const gate={waiting:true,frame};
+  expect(advancePageGate(gate,corners,frame,1000).waiting).toBe(true);
+});
+test('one missing outline does not re-arm capture',()=>{
+  let gate=advancePageGate({waiting:true,frame},null,null,0);
+  gate=advancePageGate(gate,corners,Array(576).fill(150),400);
+  expect(gate.waiting).toBe(true);
+});
+test('new sheet re-arms after a cleared frame interval and a changed image',()=>{
+  let gate=advancePageGate({waiting:true,frame},null,null,0);
+  gate=advancePageGate(gate,null,null,400);
+  expect(advancePageGate(gate,corners,frame,800).waiting).toBe(true);
+  expect(advancePageGate(gate,corners,Array(576).fill(150),800).waiting).toBe(false);
+});
