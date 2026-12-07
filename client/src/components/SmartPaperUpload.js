@@ -2,6 +2,7 @@
 import React, { lazy, Suspense, useRef, useState } from 'react';
 import './SmartPaperUpload.css';
 import './scanner/documentScanner.css';
+import { ScanLine } from 'lucide-react';
 import PaperStackLoader from './PaperStackLoader';
 
 const DocumentScanner = lazy(() => import('./scanner/DocumentScanner'));
@@ -164,7 +165,7 @@ export default function SmartPaperUpload({
             disabled={analyzing}
             onClick={() => setScannerOpen(true)}
           >
-            Scan paper / import photos
+            <ScanLine size={20} aria-hidden="true" /> Scan paper / import photos
           </button>
 
         </div>

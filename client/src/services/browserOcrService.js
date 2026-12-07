@@ -15,6 +15,7 @@ const CONFIG = Object.freeze({
 
 let ocrEngine = null;
 let activeJob = false;
+let engineInitialization = null;
 
 
 // Release canvas memory
@@ -29,7 +30,22 @@ function releaseCanvas(canvas) {
 
 // Initialize OCR only when needed
 
-async function initializeOCR(onProgress) {
+function initializeOCR(onProgress = () => {}) {
+    if (ocrEngine) return Promise.resolve(ocrEngine);
+    if (!engineInitialization) {
+        engineInitialization = createOCREngine(onProgress).finally(() => {
+            engineInitialization = null;
+        });
+    }
+    return engineInitialization;
+}
+
+// Called only for a locally generated scan during review.
+export function prewarmBrowserOCR() {
+    return initializeOCR().then(() => undefined);
+}
+
+async function createOCREngine(onProgress) {
 
     if (ocrEngine) {
         return ocrEngine;
@@ -325,6 +341,7 @@ async function recognizeCanvas(engine, canvas) {
 // Release cached OCR engine
 
 export async function disposeBrowserOCR() {
+    if (engineInitialization) throw new Error("OCR is initializing.");
 
     if (activeJob) {
         throw new Error("OCR is currently processing a PDF.");
@@ -577,5 +594,57 @@ export async function extractBrowserMetadata(
 
             activeJob = false;
         }
+    }
+}
+
+// Scanner-only header OCR: read the exact processed first-page image embedded
+// in the PDF, without re-opening or rasterizing the generated PDF.
+export async function extractScannerHeader(imageBlob) {
+    if (!(imageBlob instanceof Blob) || !imageBlob.size || activeJob) {
+        throw new Error("Scanner header OCR is unavailable or busy.");
+    }
+    activeJob = true;
+    const started = performance.now();
+    let url, canvas, engine;
+    try {
+        engine = await initializeOCR();
+        const initialized = performance.now();
+        url = URL.createObjectURL(imageBlob);
+        const image = await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error("Could not decode scan image."));
+            img.src = url;
+        });
+        const width = image.naturalWidth, height = image.naturalHeight;
+        if (!width || !height || Math.max(width, height) > CONFIG.MAX_PAGE_DIMENSION) {
+            throw new Error("Invalid scan image dimensions.");
+        }
+        const scale = Math.min(1, CONFIG.MAX_IMAGE_SIDE / Math.max(width, height));
+        const cropHeight = Math.max(1, Math.ceil(height * CONFIG.HEADER_RATIO));
+        canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(cropHeight * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Canvas is unavailable.");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, width, cropHeight, 0, 0, canvas.width, canvas.height);
+        const result = await recognizeCanvas(engine, canvas);
+        if (!hasUsefulText(result.text)) return null;
+        return {
+            mode: "header", text: result.text, runtime: result.runtime,
+            timings: { preparationMs: Math.round(initialized - started), totalMs: Math.round(performance.now() - started) }
+        };
+    } catch (error) {
+        if (engine && ocrEngine === engine) {
+            ocrEngine = null;
+            try { await engine.dispose(); } catch { /* Retry via normal path. */ }
+        }
+        throw error;
+    } finally {
+        releaseCanvas(canvas);
+        if (url) URL.revokeObjectURL(url);
+        activeJob = false;
     }
 }

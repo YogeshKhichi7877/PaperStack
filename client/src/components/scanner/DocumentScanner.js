@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Camera, Images, FolderOpen, ScanLine, Crop, Layers, ShieldCheck, FileText, X, RotateCw, Trash2, ChevronUp, ChevronDown, Check, Zap, Plus } from 'lucide-react';
+import { registerScannerOcrSource } from '../../services/scannerOcrSource';
 import ScannerCrop from './ScannerCrop';
 import wordmark from './paperstack-wordmark.png';
 import { makePdf } from './scannerPdf';
@@ -350,7 +352,17 @@ export default function DocumentScanner({ onComplete, onClose }) {
     run(async () => {
       stopCamera();
       const result = await makePdf(pages);
-      if (alive.current) setPdf(result);
+      if (alive.current) {
+        // Only the exact, locally generated PDF gets the image fast path.
+        registerScannerOcrSource(result.file, result.previews[0]?.content);
+        setPdf(result);
+        // Preload only after the camera has stopped; no paper is sent here.
+        if (process.env.REACT_APP_BROWSER_OCR_ENABLED === 'true') {
+          import('../../services/browserOcrService')
+            .then(module => module.prewarmBrowserOCR())
+            .catch(() => { /* Normal analysis will retry if needed. */ });
+        }
+      }
     });
   }
 
@@ -370,27 +382,33 @@ export default function DocumentScanner({ onComplete, onClose }) {
   );
 
   return (
-    <section className="ps-scanner" aria-label="PaperStack document scanner" aria-busy={busy}>
+    <section className="ps-scanner ps-scanner-polished" aria-label="PaperStack document scanner" aria-busy={busy}>
       <header className="ps-scanner-head">
-        <div><img className="ps-scanner-wordmark" src={wordmark} alt="PaperStack" /><h3>Scan question paper</h3><p>Lay the paper flat, use good light, and keep every corner in view.</p></div>
-        <button type="button" disabled={busy} onClick={() => { stopCamera(); onClose(); }}>Close scanner</button>
+        <div><img className="ps-scanner-wordmark" src={wordmark} alt="PaperStack" /><h3>Scan question paper</h3><p>Capture or import your pages, then turn them into a clean PDF.</p></div>
+        <button type="button" disabled={busy} onClick={() => { stopCamera(); onClose(); }}><X size={17} aria-hidden="true" /> Close scanner</button>
       </header>
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={addImages} />
       <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={addImages} />
-      <div className="ps-scanner-actions">
+      <div className="ps-scan-features" aria-label="Scanner features">
+        <span><ScanLine size={16} aria-hidden="true" /> Auto capture</span>
+        <span><Crop size={16} aria-hidden="true" /> Smart crop</span>
+        <span><Layers size={16} aria-hidden="true" /> Multi-page</span>
+        <span><ShieldCheck size={16} aria-hidden="true" /> Local editing</span>
+      </div>
+      <div className="ps-scanner-actions ps-scan-launch-actions">
         {cameraState === 'off' ? (
-          <button className="ps-scanner-primary" type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => startCamera()}>Open camera</button>
+          <button className="ps-scanner-primary" type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => startCamera()}><Camera size={21} aria-hidden="true" /> Open camera</button>
         ) : (
-          <button type="button" disabled={busy} onClick={stopCamera}>Stop camera</button>
+          <button type="button" disabled={busy} onClick={stopCamera}><X size={19} aria-hidden="true" /> Stop camera</button>
         )}
-        <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); galleryRef.current?.click(); }}>Import photos</button>
-        <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); cameraRef.current?.click(); }}>Device camera / file picker</button>
+        <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); galleryRef.current?.click(); }}><Images size={21} aria-hidden="true" /> Import photos</button>
+        <button type="button" disabled={busy || !!editing || pages.length >= MAX_PAGES} onClick={() => { stopCamera(); cameraRef.current?.click(); }}><FolderOpen size={21} aria-hidden="true" /> Device camera / file picker</button>
       </div>
       {createPortal(
       <div ref={cameraDialogRef} className="ps-live-camera ps-camera-fullscreen" hidden={!cameraOpen}
         role="dialog" aria-modal={cameraOpen ? true : undefined} aria-label="PaperStack camera" tabIndex={-1}>
         <header className="ps-camera-topbar">
-          <button type="button" disabled={busy} onClick={stopCamera} aria-label="Close camera">Close</button>
+          <button type="button" disabled={busy} onClick={stopCamera} aria-label="Close camera"><X size={21} aria-hidden="true" /></button>
           <strong>PaperStack Scan</strong>
           <span aria-live="polite">{pages.length}/{MAX_PAGES} pages</span>
         </header>
@@ -431,12 +449,20 @@ export default function DocumentScanner({ onComplete, onClose }) {
             {pages.length > 0 ? <PagePreview page={pages[pages.length - 1]} index={pages.length - 1} /> : <span>No pages</span>}
           </div>
           <button className="ps-camera-shutter" type="button" aria-label="Capture page" disabled={busy || !!editing || cameraState !== 'live' || !cameraReady || pages.length >= MAX_PAGES} onClick={capturePage}><span /></button>
-          <button type="button" className="ps-camera-done" disabled={busy || !pages.length} onClick={stopCamera}>Done</button>
+          <button type="button" className="ps-camera-done" disabled={busy || !pages.length} onClick={stopCamera}><Check size={19} aria-hidden="true" /> Done</button>
         </div>
       </div>, document.body)}
       {error && <p className="ps-scanner-error" role="alert">{error}</p>}
-      <p role="status">{busy ? 'Processing…' : `${pages.length} / ${MAX_PAGES} pages ready`}</p>
-      {!pages.length && <p className="ps-scanner-empty">Your captured pages will appear here. You can keep capturing or import existing photographs.</p>}
+      <div className="ps-scan-progress">
+        <p role="status">{busy ? 'Processing…' : `${pages.length} / ${MAX_PAGES} pages ready`}</p>
+        <progress max={MAX_PAGES} value={pages.length} aria-label="Pages captured" />
+      </div>
+      {!pages.length && <div className="ps-scan-empty-state">
+        <div className="ps-scan-page-slots" aria-hidden="true">
+          {Array.from({ length: MAX_PAGES }, (_, index) => <div key={index}><Plus size={20} /><small>Page {index + 1}</small></div>)}
+        </div>
+        <div className="ps-scan-empty-copy"><ScanLine size={32} aria-hidden="true" /><div><strong>Your captured pages will appear here</strong><p>Use good light and keep all four corners in view.</p></div></div>
+      </div>}
       {editing && <ScannerCrop key={editing.id} page={editing} busy={busy} onApply={applyCrop} onCancel={() => setEditingId(null)} onRestore={restoreOriginal} />}
       <div className="ps-scanner-grid">
         {pages.map((page, index) => (
@@ -446,11 +472,11 @@ export default function DocumentScanner({ onComplete, onClose }) {
             <small>{page.notice}</small>
             {page.blurry && <small className="ps-scan-warning">Possible blur — check small text and diagram labels. Retake if needed.</small>}
             <div className="ps-scanner-page-actions">
-              <button type="button" disabled={busy || !!editing} onClick={() => { stopCamera(); setEditingId(page.id); }}>Adjust crop</button>
-              <button type="button" disabled={busy || !!editing} onClick={() => rotate(page)}>Rotate</button>
-              <button type="button" disabled={busy || !!editing || index === 0} onClick={() => move(index, -1)} aria-label={`Move page ${index + 1} earlier`}>↑</button>
-              <button type="button" disabled={busy || !!editing || index === pages.length - 1} onClick={() => move(index, 1)} aria-label={`Move page ${index + 1} later`}>↓</button>
-              <button type="button" disabled={busy || !!editing} onClick={() => setPages(old => old.filter(p => p.id !== page.id))}>Remove</button>
+              <button type="button" disabled={busy || !!editing} onClick={() => { stopCamera(); setEditingId(page.id); }}><Crop size={16} aria-hidden="true" /> Adjust crop</button>
+              <button type="button" disabled={busy || !!editing} onClick={() => rotate(page)}><RotateCw size={16} aria-hidden="true" /> Rotate</button>
+              <button type="button" disabled={busy || !!editing || index === 0} onClick={() => move(index, -1)} aria-label={`Move page ${index + 1} earlier`}><ChevronUp size={18} aria-hidden="true" /></button>
+              <button type="button" disabled={busy || !!editing || index === pages.length - 1} onClick={() => move(index, 1)} aria-label={`Move page ${index + 1} later`}><ChevronDown size={18} aria-hidden="true" /></button>
+              <button type="button" disabled={busy || !!editing} onClick={() => setPages(old => old.filter(p => p.id !== page.id))}><Trash2 size={16} aria-hidden="true" /> Remove</button>
             </div>
           </article>
         ))}
@@ -461,7 +487,8 @@ export default function DocumentScanner({ onComplete, onClose }) {
         </select></label>
         <button type="button" disabled={busy || !!editing} onClick={applyAll}>Apply to all</button>
       </div>}
-      <button type="button" className="ps-scanner-primary ps-scanner-finish" disabled={busy || !!editing || !pages.length} onClick={finish}>Review final PDF</button>
+      <button type="button" className="ps-scanner-primary ps-scanner-finish" disabled={busy || !!editing || !pages.length} onClick={finish}><FileText size={20} aria-hidden="true" /> Review final PDF</button>
+      <div className="ps-scan-speed-note"><Zap size={22} aria-hidden="true" /><div><strong>Smarter metadata detection</strong><p>{process.env.REACT_APP_BROWSER_OCR_ENABLED === 'true' ? 'Prepare OCR during PDF review and read the first scanned page directly when possible.' : 'Review your PDF before detecting the paper details.'}</p></div></div>
       <small>Check each page preview before continuing. Original photos stay on your device during editing. The generated PDF enters the existing upload flow; paper details and sharing authorization still need your confirmation.</small>
     </section>
   );

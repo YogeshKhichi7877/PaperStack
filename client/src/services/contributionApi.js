@@ -2,6 +2,7 @@
 import axios from 'axios';
 import { API_URL } from '../config/appConfig';
 import { authHeader } from './authHeaders';
+import { getScannerOcrSource } from './scannerOcrSource';
 
 
 const REQUIRED_FIELDS = [
@@ -140,16 +141,31 @@ export async function analyzeContributionPdf(file) {
 
   // STEP 1: Try native PDF extraction first.
 
+  // Only PDFs produced by the scanner in this session can use this path.
+  // Ordinary uploaded PDFs keep the native-first behavior unchanged.
+  let scanHeader = null;
+  const scannerImage = getScannerOcrSource(file);
+  if (scannerImage) {
+    try {
+      const { extractScannerHeader } = await import('./browserOcrService');
+      scanHeader = await withOcrTimeout(() => extractScannerHeader(scannerImage));
+      if (scanHeader) console.log('[PaperStack OCR] Direct scan header:', scanHeader.timings);
+    } catch (error) {
+      console.warn('[PaperStack OCR] Direct scan fallback:', error.message);
+    }
+  }
   let bestAnalysis = await requestAnalysis(file, {
-    deferLocalOcr: true
+    deferLocalOcr: true,
+    browserOcrText: scanHeader?.text || ''
   });
 
 
   // Digital PDFs do not need OCR.
-  if (!bestAnalysis.extraction?.browserOcrRequired) {
+  if (!bestAnalysis.extraction?.browserOcrRequired &&
+      (!scanHeader || bestAnalysis.extraction?.method !== 'browser_ocr' || !needsMoreMetadata(bestAnalysis))) {
 
     console.log(
-      '[PaperStack OCR] Native analysis completed.'
+      scanHeader ? '[PaperStack OCR] Scan analysis completed.' : '[PaperStack OCR] Native analysis completed.'
     );
 
     return bestAnalysis;
@@ -175,12 +191,10 @@ export async function analyzeContributionPdf(file) {
 
     // STEP 3: Fast 45% header recognition.
 
-    const headerResult = await withOcrTimeout(
-  () => extractBrowserMetadata(file, {
-    mode: 'header',
-    onProgress
-  })
-);
+    const reuseScanHeader = Boolean(scanHeader && !bestAnalysis.extraction?.browserOcrRequired);
+    const headerResult = reuseScanHeader ? scanHeader : await withOcrTimeout(
+      () => extractBrowserMetadata(file, { mode: 'header', onProgress })
+    );
 
     if (!headerResult.text?.trim()) {
       throw new Error('No readable OCR text found.');
@@ -189,13 +203,10 @@ export async function analyzeContributionPdf(file) {
 
     // STEP 4: Send recognized text to existing rules.
 
-    const headerAnalysis =
-      await requestAnalysis(file, {
-
-        browserOcrText: headerResult.text,
-
-        deferLocalOcr: true
-      });
+    const headerAnalysis = reuseScanHeader ? bestAnalysis : await requestAnalysis(file, {
+      browserOcrText: headerResult.text,
+      deferLocalOcr: true
+    });
 
 
     if (
